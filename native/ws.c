@@ -1048,7 +1048,15 @@ static bool shutdown_requested;
 /* Written once before starting the HTTP workers. Fewer wakeups on small
  * instances, with the same total admission limit in both configurations. */
 static int shard_count = SHARDS;
-void ws_init(int cpus) { shard_count = cpus <= 2 ? 2 : SHARDS; }
+void ws_init(int cpus) {
+#ifdef _WIN32
+    /* On four logical processors, two WSAPoll loops batch more ready
+     * sockets per wakeup and leave room for the HTTP workers. */
+    shard_count = cpus <= 4 ? 2 : SHARDS;
+#else
+    shard_count = cpus <= 2 ? 2 : SHARDS;
+#endif
+}
 
 static bool init_wake(Socket fd[2]) {
 #ifdef _WIN32
