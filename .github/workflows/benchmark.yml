@@ -107,6 +107,15 @@ jobs:
           build/driver/release/pulse-bench.exe --candidate build/rustgw.exe --skip-direct \
             --path both --stats both --concurrency 16,32,64,128 --warmup 1 --seconds 5 \
             --output build/results/rustgw.json
+      - name: Measure scheduling sensitivity on short requests
+        if: success()
+        run: |
+          set -euo pipefail
+          for workers in 4 128; do
+            "build/driver/release/pulse-bench$SUFFIX" --candidate "build/new/pulse$SUFFIX" --skip-direct \
+              --path scoped --stats off --concurrency 16,32,64,128 --warmup 1 --seconds 5 \
+              --threads "$workers" --output "build/results/threads-$workers.json"
+          done
       - uses: actions/upload-artifact@v4
         if: always() && steps.compare.outcome != 'skipped'
         with:
