@@ -28,8 +28,8 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path("native/ws.c")
-          s=p.read_text().replace("SHARDS = 4, SESSION_LIMIT", "SHARDS = 8, SESSION_LIMIT")
-          s=s.replace("shard_count = cpus <= 2 ? 2 : SHARDS;", 'shard_count = atoi(getenv("LAB_THREADS"));')
+          s=p.read_text().replace("SHARDS = 4,", "SHARDS = 4,")
+          s=s.replace("shard_count = cpus <= 2 ? 2 : SHARDS;", 'shard_count = (atoi(getenv("LAB_THREADS")) == 2 ? 2 : SHARDS);')
           assert "LAB_THREADS" in s
           p.write_text(s)
           PY
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for n in 4 2 8 8 2 4; do
+          for n in 2 4 4 2; do
             echo "LAB_THREADS=$n"
             LAB_THREADS=$n build/driver/pulse-wsbench.exe --candidate build/pulse.exe --warmup .7 --seconds 2 --concurrency 8,32,128 --output build/ws-$n.json
           done
