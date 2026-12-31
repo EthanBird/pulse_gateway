@@ -15,6 +15,16 @@ def prepare(src: Path):
             raise RuntimeError(f"Unexpected CivetWeb 1.16 source at {old!r}")
         code = code.replace(old, new)
 
+    # An OAuth start request opens a second CivetWeb listener from an existing
+    # gateway worker. mg_start2 installs temporary starter TLS and then clears
+    # it, even on bind errors. Restore the caller before it waits for its next
+    # socket: the Win32 condition variable dereferences this worker's event.
+    patch("return mg_start2(&init, NULL);", """void *caller = pthread_getspecific(sTlsKey);
+    struct mg_context *result = mg_start2(&init, NULL);
+    if (caller) {
+        pthread_setspecific(sTlsKey, caller);
+    }
+    return result;""")
     patch("struct socket {", """struct socket {
     uint64_t pulse_until;
     int pulse_reused, pulse_console;""")

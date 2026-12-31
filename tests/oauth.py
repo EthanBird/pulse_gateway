@@ -184,10 +184,10 @@ class Identity:
 
 
 async def exercise(http, base, config, identity, busy):
-    async def request(path, headers, payload=None, expected=(200,)):
+    async def request(path, headers, payload=None, expected=(200,), *, session=http):
         url = path if path.startswith("http://") else base + path
         method = "GET" if payload is None else "POST"
-        async with http.request(method, url, headers=headers, json=payload, allow_redirects=False) as res:
+        async with session.request(method, url, headers=headers, json=payload, allow_redirects=False) as res:
             raw = await res.text()
             if identity.error:
                 raise identity.error
@@ -201,7 +201,14 @@ async def exercise(http, base, config, identity, busy):
 
     async def start(who):
         auth = who["auth"]
-        r = await admin("oauth/start", who)
+        # Returning the worker to the idle queue immediately must be safe even
+        # after starting a nested listener (including a failed first bind).
+        if busy:
+            async with aiohttp.ClientSession(timeout=http.timeout) as starter:
+                r = json.loads(await request("/admin/oauth/start", ADMIN, who, session=starter))
+            await asyncio.sleep(0.1)
+        else:
+            r = await admin("oauth/start", who)
         url = urlsplit(r["url"])
         assert url.scheme == "https"
         assert url.hostname == ("auth.openai.com" if auth == "openai" else "accounts.google.com")
@@ -209,9 +216,9 @@ async def exercise(http, base, config, identity, busy):
         assert query["response_type"] == "code" and query["code_challenge_method"] == "S256"
         assert query["state"] and query["code_challenge"] and "code_verifier" not in query
         assert query["redirect_uri"] == r["callback"]
-        if busy and auth == "agy":
+        if auth == "agy" and (busy or auth in identity.authorizations):
             port = urlsplit(r["callback"]).port
-            assert port and port != 51121
+            assert port and (not busy or port != 51121)
             assert r["callback"] == f"http://{HOST}:{port}/oauth-callback"
         else:
             assert r["callback"] == CALLBACKS[auth]
@@ -432,6 +439,17 @@ async def suite(exe, busy=False, scenario=exercise):
                         else:
                             raise RuntimeError("fixture gateway did not become ready")
                         await scenario(http, base, config, identity, busy)
+                        async with http.get(base + "/healthz") as res:
+                            assert res.status == 200
+                except Exception:
+                    # Report startup or worker failures without printing auth data.
+                    try:
+                        code = proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        print(f"OAuth fixture exited with code 0x{code & 0xffffffff:08x}")
+                    raise
                 finally:
                     proc.terminate()
                     try:
