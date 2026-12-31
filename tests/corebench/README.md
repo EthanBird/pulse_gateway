@@ -17,3 +17,16 @@ python3 tests/corebench/run.py v0.1.0 8cdea84 worktree --rounds 6 --iterations 3
 - Linux 单独链接计数程序，预热后取 8 次请求的平均外部 `malloc`、`calloc`、`realloc` 调用数和申请字节。计时程序不装这些拦截器。值为零只代表没有观测到这些调用，Blood 线程内存池中的对象、栈、直接映射与动态库内部开销均未计入。
 
 请用此结果定位 Blood 代码变化的开销。完整网关的吞吐、延迟和并发行为需要另外运行 HTTP 回环压测。
+
+## 可选的 Linux PGO 构建
+
+安装与 Blood 工具链匹配的 LLVM 分析工具和 Clang profiling runtime。脚本依次查找 `LLVM_PROFDATA` 环境变量、`llvm-profdata-19` 和 `llvm-profdata`。从仓库根目录执行以下命令，先完成常规构建，再训练并生成独立的 `build/opt/pgo/pulse`。
+
+```sh
+python3 build.py
+python3 tests/corebench/train_linux.py
+```
+
+Blood 0.0.28 的静态库无法直接采集运行数据。脚本在临时目录内把上述 C++ 基准链接到插桩的 Blood 动态库，每种场景训练 500 次。再用合并的运行数据编译正式静态库，通过 `build.py --assets` 链接原生宿主。脚本复用原构建的 `flow.wasm` 和 CivetWeb 源码压缩包，构建时重新校验压缩包。仅保留优化后的程序，常规 `build/pulse` 保持不变。
+
+训练输出的计时包含插桩开销。训练仅覆盖上述八种场景，其他路径可能变慢。可按 [HTTP 回环压测](../bench/README.md) 使用 `--baseline ./build/pulse --candidate ./build/opt/pgo/pulse` 对比，再结合实际负载评估。
