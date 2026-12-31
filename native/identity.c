@@ -459,7 +459,7 @@ static void oauth_headers(Header *h, const char *auth, const char *access, const
                           bool catalog) {
     *h++ = (Header){"authorization", fmt("Bearer %s", access)};
     *h++ = (Header){"content-type", "application/json"};
-    *h++ = (Header){"user-agent", "Pulse-Gateway/0.3.1"};
+    *h++ = (Header){"user-agent", "Pulse-Gateway/0.3.2"};
     if (eq(auth, "openai")) {
         if (*account)
             *h++ = (Header){"chatgpt-account-id", account};

@@ -16,7 +16,7 @@ typedef struct Direct {
     u64 revision, last;
     bool proxied;
     char authority[320], provider[65];
-    char buffer[65536];
+    char buffer[65536 + 1]; /* spare terminator for a borrowed response */
 } Direct;
 static TLSVAR Direct *local;
 static void direct_close(void) {
@@ -155,7 +155,7 @@ static bool direct_response(Transfer *t) {
     size_t used = 0, prev = 0;
     int minor = 0, nhead = 0;
     bool chunked = false, close = false;
-    const size_t cap = sizeof local->buffer;
+    const size_t cap = sizeof local->buffer - 1;
     struct phr_header fields[128];
     const char *msg;
     size_t msglen, count;
@@ -191,7 +191,11 @@ static bool direct_response(Transfer *t) {
         struct phr_header *f = fields + i;
         if (!f->name || !f->name_len)
             return false;
-        const char *k = copy_n(f->name, f->name_len), *v = copy_n(f->value, f->value_len);
+        /* The complete head has been parsed. Reuse its colon and line
+         * terminator as NULs. Only the MIME value survives another recv. */
+        const char *k = f->name, *v = f->value;
+        buf[(k - buf) + f->name_len] = 0;
+        buf[(v - buf) + f->value_len] = 0;
         if (!safe(v) || strlen(v) != f->value_len)
             return false;
         if (!strcasecmp(k, "Content-Length")) {
@@ -209,15 +213,15 @@ static bool direct_response(Transfer *t) {
             if (strcasecmp(v, "keep-alive"))
                 close = true;
         } else if (!strcasecmp(k, "Content-Type")) {
-            r->mime = v;
+            r->mime = copy_n(v, f->value_len);
             r->sse = !strncasecmp(v, "text/event-stream", 17);
             t->fold = r->sse && t->mode == 2 && wants_fold(r);
         } else if (!hop(k) && strcasecmp(k, "Set-Cookie") && strcasecmp(k, "Cache-Control") &&
                    strncasecmp(k, "access-control-", 15) &&
                    r->extra.len + f->name_len + f->value_len < 32768) {
-            adds(&r->extra, k);
+            append(&r->extra, k, f->name_len);
             adds(&r->extra, ": ");
-            adds(&r->extra, v);
+            append(&r->extra, v, f->value_len);
             adds(&r->extra, "\r\n");
         }
     }
@@ -247,7 +251,7 @@ static bool direct_response(Transfer *t) {
             left -= (int64_t)bytes;
             done = left == 0;
         }
-        if (bytes && receive(data, 1, bytes, t) != bytes)
+        if (bytes && receive_body(t, data, bytes, true) != bytes)
             return false;
         if (done)
             break;

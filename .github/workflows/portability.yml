@@ -133,6 +133,8 @@ jobs:
           python tests/providers.py
       - name: Check keep-alive fairness and HTTP framing
         run: python tests/http_regression.py
+      - name: Check WebSocket continuation, masking and UTF-8 validation
+        run: python tests/ws_regression.py
       - uses: actions/upload-artifact@v4
         with:
           name: pulse-${{ matrix.target.key }}

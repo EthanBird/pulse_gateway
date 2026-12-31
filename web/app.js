@@ -207,7 +207,7 @@ function shell() {
     I('radio') +
     '网关实例<span class="dot end"></span></div><div class="mono">localhost:' +
     (cfg.port || 8126) +
-    '</div></div><div class="version"><strong>Pulse v0.3.1</strong><span class="end">C11</span>' +
+    '</div></div><div class="version"><strong>Pulse v0.3.2</strong><span class="end">C11</span>' +
     I('zap', 'tiny') +
     '</div></div>'
   $('#bar').innerHTML =

@@ -20,6 +20,20 @@ async def mock(req):
         "X-Auth": req.headers.get("Authorization", ""),
         "X-Session": req.headers.get("X-Session-Id", ""),
     }
+    if req.path == "/headers":
+        denied = {"api-key", "x-api-key", "cookie", "accept-encoding", "forwarded",
+                  "x-pulse-internal", "x-forwarded-for", "sec-websocket-x",
+                  "proxy-authorization", "te", "trailer", "keep-alive"}
+        assert not denied.intersection(name.lower() for name in req.headers)
+        assert req.headers.getall("X-Forwarded") == ["ok"]
+        assert req.headers.getall("X-Marker") == ["second"]
+        assert req.headers["Authorization"] == "Bearer upstream-a"
+        assert req.query_string == "keep=yes"
+        return web.Response(
+            body=b'{"usage":{"prompt_tokens":17,"completion_tokens":3}}',
+            headers={"sET-Cookie": "secret", "X-Reply": "ok", "Access-Control-Test": "private"},
+            content_type="application/json",
+        )
     if req.path in ("/chunks", "/cut"):
         resp = web.StreamResponse(headers=headers)
         if req.path == "/cut":
@@ -78,6 +92,26 @@ async def response(reader, status=200, head=False):
             return headers, bytes(body)
 
 
+BAD_FRAMING = [
+    b"Content-Length: -1",
+    b"Content-Length: 2\x00",
+    b"Content-Length: 9223372036854775808",
+    b"Content-Length: 2\r\nCoNtEnT-LeNgTh: 2",
+    b"Content-Length: 2\r\nTransfer-Encoding: chunked",
+]
+
+
+async def malformed(reader, writer):
+    try:
+        first, *_ = (await reader.readuntil(b"\r\n\r\n")).splitlines()
+        index = int(first.split()[1][1:])
+        await reader.readexactly(len(SHORT))
+        writer.write(b"HTTP/1.1 200 OK\r\n" + BAD_FRAMING[index] + b"\r\n\r\nok")
+        await writer.drain()
+    finally:
+        writer.close()
+
+
 async def exercise(port):
     clients = []
     try:
@@ -97,6 +131,38 @@ async def exercise(port):
         print("PASS keep-alive fairness, credentials and session isolation")
 
         reader, writer = clients[0]
+        packet = request("/p/a/headers?keep=yes", data=SHORT).replace(
+            b"Content-Type:",
+            b"ApI-Key: private\r\nx-API-KEY: private\r\nCoOkie: private\r\n"
+            b"ACCEPT-Encoding: gzip\r\nFORWARDED: private\r\nX-PULSE-Internal: private\r\n"
+            b"x-FORWARDED-For: private\r\nSec-Websocket-X: private\r\n"
+            b"Proxy-Authorization: private\r\nTE: trailers\r\nTrailer: test\r\n"
+            b"Keep-Alive: timeout=3\r\nX-Forwarded: ok\r\nx-marker: first\r\n"
+            b"X-Marker: second\r\nContent-Type:",
+        )
+        writer.write(packet + request("/stats.json", method="GET"))
+        headers, body = await response(reader)
+        assert headers["x-reply"] == "ok" and headers["content-type"] == "application/json"
+        assert "set-cookie" not in headers and "access-control-test" not in headers
+        assert json.loads(body)["usage"]["prompt_tokens"] == 17
+        stats = json.loads((await response(reader))[1])
+        assert stats["input"] == 17 and stats["output"] == 3
+        print("PASS case-insensitive header filtering, query, fixed response and usage")
+
+        # A reset may assign the same slot to another provider and key.
+        writer.write(request("/stats/reset", method="DELETE")
+                     + request("/p/b/echo", "two", data=SHORT)
+                     + request("/p/a/echo", "one", data=SHORT)
+                     + request("/p/b/echo", "two", data=SHORT)
+                     + request("/stats.json", method="GET"))
+        for _ in range(4):
+            await response(reader)
+        groups = json.loads((await response(reader))[1])["by_harness_model"]
+        assert {(g["provider"], g["client"]): g["requests"] for g in groups} == {
+            ("a", "one"): 1, ("b", "two"): 2
+        }
+        print("PASS stats reset and label reuse on one pipelined connection")
+
         writer.write(
             request(method="HEAD")
             + request(key="invalid", method="HEAD")
@@ -113,6 +179,11 @@ async def exercise(port):
         assert headers.get("transfer-encoding") == "chunked" and body == b"abcdef"
         assert (await response(reader))[1] == b"last"
         print("PASS pipelined HEAD, fixed and chunked replies, rejected credential")
+
+        for index in range(len(BAD_FRAMING)):
+            writer.write(request(f"/p/malformed/{index}", data=SHORT))
+            await response(reader, status=502)
+        print("PASS malformed, duplicate and conflicting upstream content lengths")
 
         for size in (32768, 180000):
             raw = b'{ "model":"fast", "content":"fast ' + b"x" * size + b'" }'
@@ -308,6 +379,7 @@ async def suite():
     app.router.add_route("*", "/{path:.*}", mock)
     runner = web.AppRunner(app)
     await runner.setup()
+    raw = await asyncio.start_server(malformed, HOST, 0)
     try:
         upstream = free_port()
         await web.TCPSite(runner, HOST, upstream).start()
@@ -316,6 +388,7 @@ async def suite():
             listen=HOST,
             port=port,
             reload_secs=0,
+            stats=dict(enabled=True),
             default_provider="a",
             providers=[
                 dict(
@@ -328,6 +401,11 @@ async def suite():
                 for name in ("a", "b")
             ]
             + [
+                dict(
+                    name="malformed",
+                    base_url=f"http://{HOST}:{raw.sockets[0].getsockname()[1]}",
+                    proxy_no_proxy=HOST,
+                ),
                 dict(
                     name="offline", base_url="demo://offline", models=["offline-model"]
                 )
@@ -376,6 +454,8 @@ async def suite():
                     proc.kill()
                     proc.wait()
     finally:
+        raw.close()
+        await raw.wait_closed()
         await runner.cleanup()
 
 

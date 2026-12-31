@@ -385,8 +385,10 @@ const char *config_apply(Req *r, const char *raw, bool save) {
     s->original = parse(s->raw);
     s->cfg = clone_json(s->original);
     const char *err = normalize(s);
-    if (!*err)
+    if (!*err) {
+        s->stats = stats_on(s->cfg);
         index_routes(s);
+    }
     arena_keep(&s->pages);
     if (*err) {
         destroy(s);

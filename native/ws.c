@@ -4,6 +4,9 @@
 #include <openssl/evp.h>
 #include <errno.h>
 #include <limits.h>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #ifdef _WIN32
 #include <process.h>
 typedef WSAPOLLFD PollFD;
@@ -612,7 +615,7 @@ typedef struct Session {
     Socket fd;
     Upstream *up;
     Bytes rx, fragments, to_up, to_client, suffix;
-    size_t rx_off, sent_up, sent_client;
+    size_t rx_off, sent_up, sent_client, verified_utf8;
     unsigned fragment_op, send_op, inflight;
     bool closing, resume, stats;
     u64 deadline, started, ttft;
@@ -648,7 +651,7 @@ static void dispose(Session *s) {
 // Both sides of input and its entire old contents must match. Validate the
 // remaining slice as one array, then splice it without reparsing, re-encoding
 // or copying the historical items. A differing suffix takes the DOM path.
-static const char *append_delta(Session *s, const char *data, size_t len) {
+static const char *append_delta(Session *s, char *data, size_t len, size_t *wire_len) {
     History *h = &s->up->history;
     size_t from = h->prefix.len, suffix = s->suffix.len;
     if (!suffix || len <= from + suffix + 2 || memcmp(data + len - suffix, s->suffix.data, suffix))
@@ -656,46 +659,78 @@ static const char *append_delta(Session *s, const char *data, size_t len) {
     size_t n = len - from - suffix;
     if (data[from + n - 1] != ']')
         return NULL;
-    char *input = copy_n(data + from, n);
+    // This slice is inside a complete, privately owned frame. Restore both
+    // delimiters before any fallback or checkpoint update.
+    char *input = data + from;
+    char after = input[n];
     input[0] = '[';
+    input[n] = 0;
     Json *v = parse_n(input, n);
-    if (!cJSON_IsArray(v) || !v->child || strstr(input, "compacted into the following summary"))
+    bool valid = cJSON_IsArray(v) && v->child && !strstr(input, "compacted into the following summary");
+    input[n] = after;
+    input[0] = ',';
+    if (!valid)
         return NULL;
     const char *start = fmt("{\"previous_response_id\":%s,", quote(h->id.data));
     size_t head = strlen(start);
-    size_t size = head + h->first - 1 + len - from - 1;
-    char *out = alloc_mem(size + 1);
-    memcpy(out, start, head);
-    memcpy(out + head, data + 1, h->first - 1);
-    memcpy(out + head + h->first - 1, data + from + 1, len - from - 1);
-    out[size] = 0;
+    size_t header = head + h->first - 1, tail = len - from - 1;
     invalidate(h);
     h->pending = push(&h->prefix, data + from, n - 1);
+    // Only these bytes were validated on the client wire. complete_turn()
+    // can append provider items later, outside this validated prefix.
+    s->verified_utf8 = h->pending ? h->prefix.len : 0;
+    // Prepend in the space vacated by the confirmed history. Do not write
+    // past the frame: the next masked frame may already be buffered.
+    *wire_len = header + tail;
+    char *out;
+    if (header <= from + 1) {
+        out = data + from + 1 - header;
+    } else {
+        out = alloc_mem(*wire_len);
+        memcpy(out + header, data + from + 1, tail);
+    }
+    memcpy(out + head, h->prefix.data + 1, h->first - 1);
+    memcpy(out, start, head);
     return out;
 }
-static const char *on_request(Session *s, const char *data, size_t len) {
+static void start_turn(Session *s, u64 started) {
+    ++s->inflight;
+    s->started = started;
+    s->ttft = 0;
+    s->downloaded = 0;
+}
+static const char *on_request(Session *s, char *data, size_t len, bool shortened, size_t borrowed,
+                              size_t *wire_len) {
     History *h = &s->up->history;
+    u64 started = micros();
+    if (shortened) {
+        // Both sides of input match the last permitted response.create.
+        // Even if model/type follow input, no history scan is needed.
+        const char *wire = append_delta(s, data, len, wire_len);
+        if (wire) {
+            start_turn(s, started);
+            return wire;
+        }
+    }
+    // The ordinary path needs contiguous plaintext (changed suffix, a
+    // compaction, or a non-canonical delta). Materialize it only here.
+    if (borrowed)
+        memcpy(data, h->prefix.data, borrowed);
     const char *kind = span_string(member_span(data, len, "type"));
     if (!eq(kind, "response.create"))
         return NULL;
     const char *model = span_string(member_span(data, len, "model"));
-    s->started = micros();
-    s->ttft = 0;
-    s->downloaded = 0;
+    start_turn(s, started);
     snprintf(s->model, sizeof s->model, "%s", strlen(model) > 192 ? "(long)" : model);
     // Explicit continuations bypass the DOM entirely, even on large frames.
     // Never build a new checkpoint on top of an unacknowledged turn.
-    if (++s->inflight != 1 || len >= HISTORY_LIMIT ||
+    if (s->inflight != 1 || len >= HISTORY_LIMIT ||
         (s->permit && !permitted(parse(s->permit), model))) {
         invalidate(h);
         return NULL;
     }
-    bool shortened = prefix_match(h, data, len);
     Json *frame;
     if (shortened) {
-        const char *wire = append_delta(s, data, len);
-        if (wire)
-            return wire;
         size_t cut = h->prefix.len + 1;
         size_t n = h->first + len - cut;
         char *part = alloc_mem(n + 1);
@@ -710,6 +745,8 @@ static const char *on_request(Session *s, const char *data, size_t len) {
         }
         frame = parse_n(data, len);
     }
+    // The DOM path may re-encode any part of the checkpoint.
+    s->verified_utf8 = 0;
     const char *wire = prepare_turn(h, frame, shortened, true);
     if (!wire && shortened) {
         // A changed envelope needs a fresh, full baseline for the next turn.
@@ -722,6 +759,8 @@ static const char *on_request(Session *s, const char *data, size_t len) {
         if (input.end)
             push(&s->suffix, input.end, (size_t)(data + len - input.end));
     }
+    if (wire)
+        *wire_len = strlen(wire);
     return wire;
 }
 static void on_response(Session *s) {
@@ -820,28 +859,29 @@ static bool utf8(const unsigned char *p, size_t n) {
     }
     return true;
 }
-static bool relay_message(Session *s, unsigned op, const char *data, size_t n) {
-    if (op == 1 && !utf8((const unsigned char *)data, n))
+static bool relay_message(Session *s, unsigned op, char *data, size_t n, bool ascii, size_t borrowed) {
+    bool shortened = borrowed || (op == 1 && !s->inflight && n < HISTORY_LIMIT &&
+                                  prefix_match(&s->up->history, data, n));
+    size_t skip = shortened && s->verified_utf8 <= s->up->history.prefix.len ? s->verified_utf8 : 0;
+    if (op == 1 && !ascii && !utf8((const unsigned char *)data + skip, n - skip))
         return send_close(s, 1007);
     Arena a;
     arena_push(&a);
-    const char *delta = op == 1 ? on_request(s, data, n) : NULL;
-    if (delta) {
-        data = delta;
-        n = strlen(delta);
-    }
+    const char *delta = op == 1 ? on_request(s, data, n, shortened, borrowed, &n) : NULL;
+    const char *wire = delta ? delta : data;
     s->uploaded = n;
     size_t sent = 0;
-    int rc = write_upstream(s->up, op, data, n, &sent);
+    int rc = write_upstream(s->up, op, wire, n, &sent);
     if (rc == WAIT_IO) {
         s->send_op = op;
-        if (!push(&s->to_up, data + sent, n - sent))
+        if (!push(&s->to_up, wire + sent, n - sent))
             rc = BROKEN;
     }
     arena_pop(&a);
     return rc != BROKEN || send_close(s, 1011);
 }
-static bool client_frame(Session *s, unsigned op, bool final, char *data, size_t n) {
+static bool client_frame(Session *s, unsigned op, bool final, char *data, size_t n, bool ascii,
+                         size_t borrowed) {
     if (op == 8) {
         if (n == 1)
             return send_close(s, 1002);
@@ -863,7 +903,7 @@ static bool client_frame(Session *s, unsigned op, bool final, char *data, size_t
     if (op > 2 || (op != 0) == (s->fragment_op != 0))
         return send_close(s, 1002);
     if (final && op)
-        return relay_message(s, op, data, n);
+        return relay_message(s, op, data, n, ascii, borrowed);
     if (op)
         s->fragment_op = op;
     if (s->fragments.len + n > PULSE_LIMIT)
@@ -872,10 +912,76 @@ static bool client_frame(Session *s, unsigned op, bool final, char *data, size_t
         return false;
     if (!final)
         return true;
-    bool ok = relay_message(s, s->fragment_op, s->fragments.data, s->fragments.len);
+    bool ok = relay_message(s, s->fragment_op, s->fragments.data, s->fragments.len, false, 0);
     s->fragment_op = 0;
     release(&s->fragments);
     return ok;
+}
+// Compare masked input with the acknowledged, previously validated bytes.
+// On a match, the old items never need to be written back to the receive
+// buffer. No hash, partial match or session ID can authorize a continuation.
+static size_t masked_prefix(Session *s, const unsigned char *p, size_t n) {
+#if defined(_M_X64) || defined(__SSE2__)
+    const History *h = &s->up->history;
+    size_t len = h->prefix.len;
+    if (!h->id.len || len <= h->first || len != s->verified_utf8 || len >= n ||
+        n >= HISTORY_LIMIT || len < 256 || (p[len] ^ (p - 4)[len % 4]) != ',')
+        return 0;
+    int key;
+    memcpy(&key, p - 4, 4);
+    __m128i m = _mm_set1_epi32(key), diff = _mm_setzero_si128();
+    size_t i = 0;
+    for (; i + 16 <= len; i += 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(p + i));
+        __m128i old = _mm_loadu_si128((const __m128i *)(h->prefix.data + i));
+        diff = _mm_or_si128(diff, _mm_xor_si128(_mm_xor_si128(v, old), m));
+    }
+    if (_mm_movemask_epi8(_mm_cmpeq_epi8(diff, _mm_setzero_si128())) != 0xffff)
+        return 0;
+    for (; i < len; ++i)
+        if ((p[i] ^ (p - 4)[i % 4]) != (unsigned char)h->prefix.data[i])
+            return 0;
+    return len & ~(size_t)15; // preserve mask phase in the remaining span
+#else
+    (void)s;
+    (void)p;
+    (void)n;
+    return 0;
+#endif
+}
+// The mask repeats every four bytes. Accumulate high bits while the
+// decoded payload is in registers; fragmented text is validated after join.
+static bool unmask(unsigned char *payload, size_t n, size_t i) {
+    unsigned char mask[8];
+    memcpy(mask, payload - 4, 4);
+    memcpy(mask + 4, mask, 4);
+    u64 seen = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+    int key;
+    memcpy(&key, mask, 4);
+    __m128i m = _mm_set1_epi32(key), high = _mm_setzero_si128();
+    for (; i + 16 <= n; i += 16) {
+        __m128i v = _mm_xor_si128(_mm_loadu_si128((const __m128i *)(payload + i)), m);
+        high = _mm_or_si128(high, v);
+        _mm_storeu_si128((__m128i *)(payload + i), v);
+    }
+    seen = _mm_movemask_epi8(high) ? 128 : 0;
+#else
+    u64 word;
+    memcpy(&word, mask, 8);
+    for (; i + 8 <= n; i += 8) {
+        u64 block;
+        memcpy(&block, payload + i, 8);
+        block ^= word;
+        seen |= block;
+        memcpy(payload + i, &block, 8);
+    }
+#endif
+    for (; i < n; ++i) {
+        payload[i] ^= mask[i % 4];
+        seen |= payload[i];
+    }
+    return !(seen & UINT64_C(0x8080808080808080));
 }
 static bool consume_frames(Session *s) {
     Bytes *rx = &s->rx;
@@ -900,22 +1006,12 @@ static bool consume_frames(Session *s) {
         if (available < start + n)
             break;
         unsigned char *payload = p + start;
-        unsigned char mask[8];
-        memcpy(mask, payload - 4, 4);
-        memcpy(mask + 4, mask, 4);
-        u64 word;
-        memcpy(&word, mask, 8);
-        size_t i = 0;
-        for (; i + 8 <= n; i += 8) {
-            u64 block;
-            memcpy(&block, payload + i, 8);
-            block ^= word;
-            memcpy(payload + i, &block, 8);
-        }
-        for (; i < n; ++i)
-            payload[i] ^= mask[i % 4];
+        size_t borrowed = final && op == 1 && !s->fragment_op && !s->inflight
+                              ? masked_prefix(s, payload, (size_t)n)
+                              : 0;
+        bool ascii = unmask(payload, (size_t)n, borrowed);
         s->rx_off += start + (size_t)n;
-        if (!client_frame(s, op, final, (char *)payload, (size_t)n))
+        if (!client_frame(s, op, final, (char *)payload, (size_t)n, ascii, borrowed))
             return false;
     }
     if (s->rx_off) {
@@ -937,8 +1033,6 @@ static bool receive_client(Session *s, bool readable) {
         if (!reserve(b, b->len + 4096))
             return false;
         size_t cap = b->cap - b->len - 1;
-        if (cap > 32768)
-            cap = 32768;
         if (cap > budget)
             cap = budget;
         int got = (int)recv(s->fd, b->data + b->len, (int)cap, 0);

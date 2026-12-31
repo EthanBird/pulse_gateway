@@ -8,9 +8,9 @@
 
 Pulse 为多个模型服务提供统一的 OpenAI 兼容入口。你可以在管理台配置上游和模型路由、签发访问密钥、调试请求、查看流量与延迟。
 
-**v0.3.1** 的网关、协议适配和管理 API 全部使用 C11。图表计算模块也由 C 编译成 WebAssembly，与 HTML、CSS、JavaScript、字体和图标一起嵌入程序。运行发行包只需启动网关进程。
+**v0.3.2** 的网关、协议适配和管理 API 全部使用 C11。图表计算模块也由 C 编译成 WebAssembly，与 HTML、CSS、JavaScript、字体和图标一起嵌入程序。运行发行包只需启动网关进程。
 
-[下载各平台运行包](https://github.com/EthanBird/pulse_gateway/releases) · [安装和服务器部署](deploy/README.md) · [兼容性测试](docs/verification.md) · [Windows 与 Linux 压测](docs/performance.md)
+[下载各平台运行包](https://github.com/EthanBird/pulse_gateway/releases) · [安装和服务器部署](deploy/README.md) · [兼容性测试](docs/verification.md) · [Windows 与 Linux 压测](docs/performance.md) · [Windows 11 三方复测](docs/windows-8745h.md)
 
 ![Pulse 管理台，显示本地演示数据](docs/dashboard.png)
 
@@ -30,7 +30,7 @@ Linux 发行包采用静态链接，访问 HTTPS 上游时系统应安装 CA 证
 
 ### 从源码启动
 
-按[跨平台构建](#跨平台构建)准备依赖后，在 v0.3.1 源码目录运行。以下命令适用于 Linux 和 macOS。
+按[跨平台构建](#跨平台构建)准备依赖后，在 v0.3.2 源码目录运行。以下命令适用于 Linux 和 macOS。
 
 ```sh
 python3 build.py

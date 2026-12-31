@@ -1,10 +1,10 @@
 # 运行 Pulse
 
-Pulse 源自 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs)。本页适用于 [GitHub Releases](https://github.com/EthanBird/pulse_gateway/releases) 中解压后的二进制包。v0.3.1 的 C11 网关内置 Web 管理台。直接运行发行包无需安装编译器或单独部署前端。
+Pulse 源自 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs)。本页适用于 [GitHub Releases](https://github.com/EthanBird/pulse_gateway/releases) 中解压后的二进制包。v0.3.2 的 C11 网关内置 Web 管理台。直接运行发行包无需安装编译器或单独部署前端。
 
 ## Windows 原地升级
 
-已有安装可用 `pulse-v0.3.1-windows-x86_64-update.zip`。校验 SHA-256 后停止 Pulse，备份原安装目录，将升级包内容解压到原来的 `pulse.exe` 所在目录，再用原 Windows 账号启动。升级包只有程序、配套 DLL 和许可证，不含 `config.json`、示例配置和凭据。首次安装请使用完整包。
+已有安装可用 `pulse-v0.3.2-windows-x86_64-update.zip`。校验 SHA-256 后停止 Pulse，备份原安装目录，将升级包内容解压到原来的 `pulse.exe` 所在目录，再用原 Windows 账号启动。升级包只有程序、配套 DLL 和许可证，不含 `config.json`、示例配置和凭据。首次安装请使用完整包。
 
 ## 本地体验
 
@@ -12,12 +12,12 @@ Pulse 源自 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs)�
 
 | 平台 | SHA-256 校验示例 |
 | --- | --- |
-| Linux x86-64 | `sha256sum pulse-v0.3.1-linux-x86_64.tar.gz` |
-| Linux ARM64 | `sha256sum pulse-v0.3.1-linux-arm64.tar.gz` |
-| macOS Apple Silicon | `shasum -a 256 pulse-v0.3.1-macos-arm64.tar.gz` |
-| Windows x64 PowerShell | `Get-FileHash .\pulse-v0.3.1-windows-x86_64.zip -Algorithm SHA256` |
+| Linux x86-64 | `sha256sum pulse-v0.3.2-linux-x86_64.tar.gz` |
+| Linux ARM64 | `sha256sum pulse-v0.3.2-linux-arm64.tar.gz` |
+| macOS Apple Silicon | `shasum -a 256 pulse-v0.3.2-macos-arm64.tar.gz` |
+| Windows x64 PowerShell | `Get-FileHash .\pulse-v0.3.2-windows-x86_64.zip -Algorithm SHA256` |
 
-进入新目录后，先执行 `./pulse --version` 或 `.\pulse.exe --version`，确认输出为 `Pulse 0.3.1 (C11)`。
+进入新目录后，先执行 `./pulse --version` 或 `.\pulse.exe --version`，确认输出为 `Pulse 0.3.2 (C11)`。
 
 - Linux 和 macOS 运行 `./pulse --config config.json`。
 - Windows 在 PowerShell 运行 `.\pulse.exe --config config.json`，保留所有附带的 DLL。如提示缺少 MSVCP 或 VCRUNTIME，请安装[微软 x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。

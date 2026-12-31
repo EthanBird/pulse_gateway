@@ -31,3 +31,31 @@ cargo run --locked --release --manifest-path tests/bench/Cargo.toml -- --baselin
 | `cpu_cores`、`cpu_ms_per_request` | 网关子进程用户态和内核态 CPU 时间之和除以实测采样时长，再按成功吞吐折算为毫秒/请求。直连对照没有网关，这两项为空 |
 
 压测器和模拟上游也会消耗同机资源。先看直连对照，再比较同平台、同负载、同统计设置的多轮结果。请保留 `clients_with_completions` 与 `max_ms`，仅看窗口内 p99 容易遗漏被长时间阻塞的客户端。
+
+## Windows 三方轮换
+
+在同一台机器上准备原版 Pulse、优化版 Pulse 和 rustgw。使用同一份依赖和编译设置构建两份 Pulse，各自目录保留所需 DLL。Rust 压测器是独立进程，网关不链接这些测试代码。在仓库根目录运行以下 PowerShell 命令。
+
+```powershell
+cargo build --release --locked --manifest-path tests/bench/Cargo.toml
+cargo build --release --locked --manifest-path tests/bench/ws/Cargo.toml
+python tests/bench/compare.py --http tests/bench/target/release/pulse-bench.exe `
+  --ws tests/bench/ws/target/release/pulse-wsbench.exe `
+  --rust old/rustgw.exe --original old/pulse.exe --pulse build/pulse.exe `
+  --out build/matrix --warmup 0.65 --seconds 1.6
+```
+
+输出目录必须是新目录。程序会记录五个可执行文件的 SHA-256，每组以 Rust、原版 C、新版 C 为起始顺序，每轮将第一项移到末尾，三轮各占一次首位。每次单独调用压测器，原始 JSON 的 candidate 对应文件名末尾指定的程序。每组分别取三个吞吐、CPU、P50、P99 样本的中位数。HTTP 使用排空后的有效吞吐，WS 用计时窗口内完成的回合数。每轮在 rustgw 运行 16 并发、关闭统计的透传组前，额外跑一次 32 并发直连对照。短窗口用于本机筛查，正式评估可增大预热与计时时长。
+
+除 16 组 HTTP 外，脚本还覆盖 8、16、32、64、128 会话的 WebSocket，及 32 会话下的短历史（256 B × 8）、长历史（4096 B × 64）和开启统计。具体校验规则见 [WS 压测说明](ws/README.md)。完成后可在输出目录查看逐轮数据 samples.csv。需要复测时，可在上面的命令里更换输出目录并加上 `--case ws-32 --case ws-long-32 --case scoped-off-128`，延长到 `--warmup 1.5 --seconds 5`。
+
+## 单线程 WebSocket 帧处理
+
+在已完成原生 Release 构建、DLL 可用的工作区中运行。可选目标 `ws_frames` 不进入默认构建。对照旧版时只将该测试文件和对应 CMake 目标加入旧版源码，保留其 native 目录的原文件。
+
+```powershell
+cmake --build build/native --config Release --target ws_frames
+.\build\ws_frames.exe
+```
+
+从预制的掩码帧开始计时，包含复制到接收队列、帧解析、历史比对、增量构造、逐字节核对上行内容、处理完成事件。每档先预热一条完整历史。用内容校验函数替换向上游写入的调用，不含网络、TLS、真实套接字写入或多线程竞争。该结果只用于定位 C 代码内部的耗时，端到端吞吐和尾延迟见三方轮换。

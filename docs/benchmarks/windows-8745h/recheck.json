@@ -1,0 +1,13 @@
+{
+  "system": "Windows-11-10.0.26200-SP0",
+  "cpu": "AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD",
+  "seconds": 5.0,
+  "warmup": 1.5,
+  "sha256": {
+    "rust": "e76d3c14869784de3814d35de08d159cdfb5581d4830c90af317f9e63935a0da",
+    "original": "67fb5749b5fcf08ce93e221c3801e76dfa9ee9af68fab08eac55add073ae55df",
+    "pulse": "5a7cd959cdf15aa59ee1dda51a93302526d23dfd38fb9c450695017cf935436e",
+    "http": "3ffc7c32e5379d90cb4cf38cc92ca8a715b77e62271908a846b325bb9f912d12",
+    "ws": "7731461e3f57caf3485b5b96d4c82847cbf9043aca4002a4eca2b3747d2e7085"
+  }
+}

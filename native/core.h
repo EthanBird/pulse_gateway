@@ -30,7 +30,7 @@ typedef struct Snapshot {
     struct ProviderPlan *plans[256];
     Json *default_target, *aliases, *published, *prefix_rules;
     u64 rewrite_limit;
-    bool restricted, ws_bridge;
+    bool restricted, ws_bridge, stats;
     ModelEntry *model_index;
     size_t model_mask;
 } Snapshot;

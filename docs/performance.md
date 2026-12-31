@@ -1,5 +1,7 @@
 # Pulse v0.3.0 与 rustgw v1.0.1 实测
 
+[Windows 11 · Ryzen 7 8745H 三方复测（原版 C、优化版 C 与 rustgw）](windows-8745h.md)
+
 > 感谢原项目 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs) 提供兼容性测试与 Rust 参考实现。
 
 [离线交互图表](Pulse-Performance.html) · [C11 网关构建](https://github.com/EthanBird/pulse_gateway/actions/runs/52979586784) · [同机对照](https://github.com/EthanBird/pulse_gateway/actions/runs/52979623415) · [历史报告](benchmarks/v0.1.1/performance.md)

@@ -52,12 +52,19 @@ static int pulse_rotate(struct mg_connection *conn) {
         ctx->sq_head -= ctx->sq_size;
     }
     (void)pthread_mutex_unlock(&ctx->thread_mutex);
+    /* Winsock's numeric getnameinfo still enters the resolver. Reuse the
+     * formatted IPv4 peer only after matching the kernel addresses. Ports
+     * always change independently; scoped IPv6 stays on the normal path. */
+    int same_peer = next.rsa.sa.sa_family == AF_INET && conn->client.rsa.sa.sa_family == AF_INET &&
+                    next.rsa.sin.sin_addr.s_addr == conn->client.rsa.sin.sin_addr.s_addr &&
+                    conn->request_info.remote_addr[0];
     conn->client = next;
     conn->dom_ctx = &ctx->dd;
     conn->request_info.remote_port = ntohs(USA_IN_PORT_UNSAFE(&next.rsa));
     conn->request_info.server_port = ntohs(USA_IN_PORT_UNSAFE(&next.lsa));
-    sockaddr_to_string(conn->request_info.remote_addr,
-                       sizeof(conn->request_info.remote_addr), &next.rsa);
+    if (!same_peer)
+        sockaddr_to_string(conn->request_info.remote_addr,
+                           sizeof(conn->request_info.remote_addr), &next.rsa);
     init_connection(conn);
     conn->connection_type = CONNECTION_TYPE_REQUEST;
     conn->protocol_type = PROTOCOL_TYPE_HTTP1;

@@ -153,10 +153,8 @@ static void keep_tail(Buf *tail, const char *data, size_t n) {
     }
     append(tail, data, n);
 }
-static size_t receive(char *data, size_t size, size_t count, void *arg) {
-    Transfer *t = arg;
+static size_t receive_body(Transfer *t, char *data, size_t n, bool direct) {
     Req *r = t->r;
-    size_t n = size * count;
     if (!n)
         return 0;
     if (!r->ttft)
@@ -166,6 +164,15 @@ static size_t receive(char *data, size_t size, size_t count, void *arg) {
         return n;
     if (t->mode == 3)
         return r->sse && stream_events(t, data, n) ? n : CURL_WRITEFUNC_ERROR;
+    if (direct && !r->sse && t->length == (int64_t)n && n <= CURL_MAX_WRITE_SIZE) {
+        /* One complete fixed-length response, so the worker won't read
+         * again before send_head and observe have both finished. */
+        data[n] = 0;
+        r->response = (Buf){data, n, n + 1};
+        if (r->stats)
+            r->tail = r->response;
+        return n;
+    }
     if (r->stats && (t->mode == 0 || t->mode == 2))
         keep_tail(&r->tail, data, n);
     if (t->mode == 1 || t->mode == 4 || t->fold) {
@@ -181,6 +188,10 @@ static size_t receive(char *data, size_t size, size_t count, void *arg) {
         return n;
     }
     return chunk(r, t->status, r->mime, data, n) ? n : CURL_WRITEFUNC_ERROR;
+}
+
+static size_t receive(char *data, size_t size, size_t count, void *arg) {
+    return receive_body(arg, data, size * count, false);
 }
 
 #include "direct.inc"

@@ -342,25 +342,40 @@ const char *url_for(Json *p, const char *path, const char *model, bool ws) {
         dest += 3;
     if (!safe(dest) || strchr(dest, '\\'))
         return "";
-    return fmt("%.*s%s%s", (int)n, url, *dest == '/' ? "" : "/", dest);
+    size_t m = strlen(dest);
+    char *joined = alloc_mem(n + m + 2);
+    memcpy(joined, url, n);
+    if (*dest != '/')
+        joined[n++] = '/';
+    memcpy(joined + n, dest, m + 1);
+    return joined;
 }
+/* HTTP names are ASCII. Narrow the candidates before calling the CRT's
+ * case-insensitive comparisons for each inbound and outbound header. */
 bool hop(const char *s) {
-    static const char *bad[] = {"connection",
-                                "upgrade",
-                                "transfer-encoding",
-                                "keep-alive",
-                                "proxy-authorization",
-                                "proxy-connection",
-                                "content-length",
-                                "host",
-                                "trailer",
-                                "te",
-                                "expect",
-                                NULL};
-    for (int i = 0; bad[i]; i++)
-        if (!strcasecmp(s, bad[i]))
-            return true;
-    return !strncasecmp(s, "sec-websocket-", 14);
+    switch ((unsigned char)*s | 0x20) {
+    case 'c': return !strcasecmp(s, "connection") || !strcasecmp(s, "content-length");
+    case 'e': return !strcasecmp(s, "expect");
+    case 'h': return !strcasecmp(s, "host");
+    case 'k': return !strcasecmp(s, "keep-alive");
+    case 'p': return !strcasecmp(s, "proxy-authorization") || !strcasecmp(s, "proxy-connection");
+    case 's': return !strncasecmp(s, "sec-websocket-", 14);
+    case 't': return !strcasecmp(s, "transfer-encoding") || !strcasecmp(s, "trailer") ||
+                     !strcasecmp(s, "te");
+    case 'u': return !strcasecmp(s, "upgrade");
+    default: return false;
+    }
+}
+static bool private_header(const char *s) {
+    switch ((unsigned char)*s | 0x20) {
+    case 'a': return !strcasecmp(s, "authorization") || !strcasecmp(s, "api-key") ||
+                     !strcasecmp(s, "accept-encoding");
+    case 'c': return !strcasecmp(s, "cookie");
+    case 'f': return !strcasecmp(s, "forwarded");
+    case 'x': return !strcasecmp(s, "x-api-key") || !strncasecmp(s, "x-pulse-", 8) ||
+                     !strncasecmp(s, "x-forwarded-", 12);
+    default: return false;
+    }
 }
 void clear_headers(Req *r) { r->nheaders = 0; }
 void set_header(Req *r, const char *name, const char *v) {
@@ -440,7 +455,7 @@ void catalog_prepare(Req *r, Json *p) {
          * subscription key or inbound browser headers to that endpoint. */
         clear_headers(r);
         r->url = "https://opencode.ai/inference/go/v1/models";
-        set_header(r, "User-Agent", "Pulse-Gateway/0.3.1");
+        set_header(r, "User-Agent", "Pulse-Gateway/0.3.2");
     } else
         r->url = url_for(p, path, "", false);
 }
@@ -458,10 +473,7 @@ static void apply_plan(Req *r, const ProviderPlan *plan, bool protect) {
     for (int i = 0; i < r->in->num_headers; i++) {
         const struct mg_header *in = &r->in->http_headers[i];
         const char *k = in->name;
-        if (!strcasecmp(k, "authorization") || !strcasecmp(k, "x-api-key") ||
-            !strcasecmp(k, "api-key") || !strcasecmp(k, "cookie") || !strcasecmp(k, "accept-encoding") ||
-            !strncasecmp(k, "x-pulse-", 8) || !strcasecmp(k, "forwarded") ||
-            !strncasecmp(k, "x-forwarded-", 12))
+        if (private_header(k))
             continue;
         set_header(r, k, in->value);
     }
@@ -477,7 +489,7 @@ static void apply_plan(Req *r, const ProviderPlan *plan, bool protect) {
     if (plan->anthropic)
         set_header(r, "anthropic-version", "2023-06-01");
     if (plan->open_code)
-        set_header(r, "User-Agent", "Pulse-Gateway/0.3.1");
+        set_header(r, "User-Agent", "Pulse-Gateway/0.3.2");
     for (int j = 0; j < 2; j++)
         cJSON_ArrayForEach(h, plan->fixed[j]) if (h->string)
             set_header(r, h->string, interpolate(r, str(h), false));

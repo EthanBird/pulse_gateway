@@ -65,6 +65,10 @@ static Json *usage(const char *text) {
         s++;
     return *s == '{' ? cJSON_Parse(s) : NULL;
 }
+static bool matches(const Labels *l, const Req *r, const char *protocol) {
+    return eq(l->provider, r->name) && eq(l->model, r->model) && eq(l->client, r->client) &&
+           eq(l->protocol, protocol);
+}
 void observe(Req *r, int code, const char *protocol, const char *tail) {
     if (!r->stats)
         return;
@@ -77,12 +81,15 @@ void observe(Req *r, int code, const char *protocol, const char *tail) {
     u64 ts = millis(), us = micros() - r->start, tick = ts / 15000u;
     lock(&stats_mu);
     Stats *s = &counters;
-    unsigned ix = 0;
-    for (; ix < s->used; ix++) {
-        const Labels *l = &s->group[ix].labels;
-        if (eq(l->provider, r->name) && eq(l->model, r->model) && eq(l->client, r->client) &&
-            eq(l->protocol, protocol))
-            break;
+    /* Sticky connections often reuse one group. Verify all four labels
+     * under the lock even on a hit, since reset can reuse a slot. */
+    static TLSVAR unsigned hint;
+    unsigned ix = hint;
+    if (ix >= s->used || !matches(&s->group[ix].labels, r, protocol)) {
+        ix = 0;
+        while (ix < s->used && !matches(&s->group[ix].labels, r, protocol))
+            ++ix;
+        hint = ix;
     }
     if (ix == s->used && ix < 257) {
         Labels *l = &s->group[ix].labels;

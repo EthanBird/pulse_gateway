@@ -41,7 +41,9 @@ bool send_head(Req *r, int status, const char *mime, int64_t len, const char *bo
     r->status = status;
     bool head = eq(r->in->request_method, "HEAD") || status == 204 || status == 304;
     r->chunked = len < 0 && !head;
-    Buf h = {0};
+    /* Most headers and small replies fit without growing the arena. */
+    char initial[1024];
+    Buf h = {initial, 0, sizeof initial};
     addf(&h,
          "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nCache-Control: no-store\r\nX-Content-Type-Options: "
          "nosniff\r\nReferrer-Policy: no-referrer\r\n",
@@ -299,7 +301,7 @@ static int handle(struct mg_connection *c) {
     r.cfg = s->cfg;
     r.raw = s->raw;
     r.revision = s->revision;
-    r.stats = stats_on(r.cfg);
+    r.stats = s->stats;
     dispatch(&r, console);
     if (!r.sent)
         error_reply(&r, 502, "Upstream request failed");
@@ -352,7 +354,7 @@ static int run(int argc, char **argv) {
                 return 2;
             workers = (int)n;
         } else if (eq(argv[i], "--version")) {
-            puts("Pulse 0.3.1 (C11)");
+            puts("Pulse 0.3.2 (C11)");
             return 0;
         } else {
             puts("pulse --config config.json [--threads N]");

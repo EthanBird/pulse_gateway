@@ -1,0 +1,24 @@
+base
+256 B x 8, 96000 turns: 2.062 us/turn
+1024 B x 32, 76800 turns: 6.555 us/turn
+4096 B x 64, 20480 turns: 35.956 us/turn
+new
+256 B x 8, 96000 turns: 1.544 us/turn
+1024 B x 32, 76800 turns: 4.344 us/turn
+4096 B x 64, 20480 turns: 22.144 us/turn
+new
+256 B x 8, 96000 turns: 1.545 us/turn
+1024 B x 32, 76800 turns: 4.208 us/turn
+4096 B x 64, 20480 turns: 23.646 us/turn
+base
+256 B x 8, 96000 turns: 2.059 us/turn
+1024 B x 32, 76800 turns: 6.522 us/turn
+4096 B x 64, 20480 turns: 36.467 us/turn
+base
+256 B x 8, 96000 turns: 2.014 us/turn
+1024 B x 32, 76800 turns: 6.684 us/turn
+4096 B x 64, 20480 turns: 36.385 us/turn
+new
+256 B x 8, 96000 turns: 1.599 us/turn
+1024 B x 32, 76800 turns: 4.126 us/turn
+4096 B x 64, 20480 turns: 22.814 us/turn
