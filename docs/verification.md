@@ -2,7 +2,9 @@
 
 本文介绍如何验证 C11 网关、管理台与发行包。各平台的实际构建状态以对应提交的 [Actions 运行记录](https://github.com/EthanBird/pulse_gateway/actions)为准。性能实验及复测方法见[HTTP 与 WebSocket 性能对比](performance.md)。旧版验证记录可在 [v0.2.1 文档](https://github.com/EthanBird/pulse_gateway/blob/v0.2.1/docs/verification.md)查阅。
 
-[Linux 和 Windows 原生构建](https://github.com/EthanBird/pulse_gateway/actions/runs/52988262891) · [systemd 安装与重启](https://github.com/EthanBird/pulse_gateway/actions/runs/52988630861) · [压力与升级验证](https://github.com/EthanBird/pulse_gateway/actions/runs/52988807204)
+[Linux 和 Windows 原生构建](https://github.com/EthanBird/pulse_gateway/actions/runs/52990389477) · [systemd 安装与重启](https://github.com/EthanBird/pulse_gateway/actions/runs/52990271437) · [压力与升级验证](https://github.com/EthanBird/pulse_gateway/actions/runs/52990847454)
+
+各平台以同一份 [1985771 源码](https://github.com/EthanBird/pulse_gateway/commit/198577195642b88eb8d3bfc65619792c9be32a9c) 构建。可单独查看 [Windows x64](https://github.com/EthanBird/pulse_gateway/actions/runs/52990389477/job/164071265637)、[Linux x86-64](https://github.com/EthanBird/pulse_gateway/actions/runs/52990389477/job/164071266510)、[Linux ARM64](https://github.com/EthanBird/pulse_gateway/actions/runs/52990389477/job/164071265639) 和 [macOS ARM64](https://github.com/EthanBird/pulse_gateway/actions/runs/52989919893/job/164069686648) 的原生任务。首次 Windows 桌面模拟登录等待回调页面时超时。同一提交重新构建后，桌面登录、管理台和协议回归均通过，没有延长超时或移除断言。
 
 ## 本机构建与测试
 
