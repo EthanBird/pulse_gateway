@@ -7,6 +7,11 @@ on:
         default: all
         type: choice
         options: [all, windows-x86_64, macos-arm64, linux-x86_64, linux-arm64]
+      mac_runner:
+        description: Apple Silicon runner image
+        default: macos-15
+        type: choice
+        options: [macos-15, macos-26]
 permissions:
   contents: read
 
@@ -26,7 +31,7 @@ jobs:
   build:
     needs: matrix
     name: ${{ matrix.target.key }}
-    runs-on: ${{ matrix.target.value }}
+    runs-on: ${{ matrix.target.key == 'macos-arm64' && inputs.mac_runner || matrix.target.value }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
