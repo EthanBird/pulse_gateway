@@ -1,0 +1,2633 @@
+{
+  "arch": "x86_64",
+  "chain": 32,
+  "os": "linux",
+  "results": [
+    {
+      "concurrency": 128,
+      "cpu_cores": 3.4625516364717455,
+      "cpu_ms_per_turn": 0.5189364601150629,
+      "cpu_sample_seconds": 5.000802074,
+      "delta": 32338,
+      "delta_all": 41511,
+      "drained": 32,
+      "errors": 192,
+      "label": "baseline",
+      "max_ms": 17.531115,
+      "mock": {
+        "connections": 320,
+        "delta": 41511,
+        "errors": 0,
+        "full": 1344
+      },
+      "p50_ms": 3.988862,
+      "p99_ms": 12.322741,
+      "reconnects": 192,
+      "rps": 6672.4,
+      "rss_bytes": 27148288,
+      "rss_start_bytes": 24973312,
+      "sessions": [
+        {
+          "delta": 1010,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 0,
+          "success": 1042,
+          "warmup": 297
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 1,
+          "success": 1043,
+          "warmup": 296
+        },
+        {
+          "delta": 1008,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 2,
+          "success": 1040,
+          "warmup": 298
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 3,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1013,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 4,
+          "success": 1045,
+          "warmup": 293
+        },
+        {
+          "delta": 1008,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 5,
+          "success": 1040,
+          "warmup": 297
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 6,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1009,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 7,
+          "success": 1041,
+          "warmup": 296
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 8,
+          "success": 1044,
+          "warmup": 294
+        },
+        {
+          "delta": 1010,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 9,
+          "success": 1042,
+          "warmup": 296
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 10,
+          "success": 1044,
+          "warmup": 296
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 11,
+          "success": 1044,
+          "warmup": 294
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 12,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 13,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 14,
+          "success": 1043,
+          "warmup": 296
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 15,
+          "success": 1044,
+          "warmup": 295
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 16,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1009,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 17,
+          "success": 1041,
+          "warmup": 296
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 18,
+          "success": 1044,
+          "warmup": 294
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 19,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 20,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 21,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 22,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 23,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 24,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 25,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 26,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 27,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 28,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 29,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 30,
+          "success": 1043,
+          "warmup": 296
+        },
+        {
+          "delta": 1009,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 31,
+          "success": 1041,
+          "warmup": 297
+        },
+        {
+          "delta": 1006,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 32,
+          "success": 1038,
+          "warmup": 298
+        },
+        {
+          "delta": 1010,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 33,
+          "success": 1042,
+          "warmup": 298
+        },
+        {
+          "delta": 1008,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 34,
+          "success": 1040,
+          "warmup": 298
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 35,
+          "success": 1044,
+          "warmup": 296
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 36,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 37,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 38,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 39,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 40,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 41,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 42,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 1009,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 43,
+          "success": 1041,
+          "warmup": 297
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 44,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1010,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 45,
+          "success": 1042,
+          "warmup": 294
+        },
+        {
+          "delta": 1014,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 46,
+          "success": 1046,
+          "warmup": 294
+        },
+        {
+          "delta": 1011,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 47,
+          "success": 1043,
+          "warmup": 295
+        },
+        {
+          "delta": 1012,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 48,
+          "success": 1044,
+          "warmup": 295
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 49,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 50,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 51,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 52,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 53,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 54,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 55,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 56,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 57,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 58,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 59,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 60,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 61,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 62,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 63,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 64,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 65,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 66,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 67,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 68,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 69,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 70,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 71,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 72,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 73,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 74,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 75,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 76,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 77,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 78,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 79,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 80,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 81,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 82,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 83,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 84,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 85,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 86,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 87,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 88,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 89,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 90,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 91,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 92,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 93,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 94,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 95,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 96,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 97,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 98,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 99,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 100,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 101,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 102,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 103,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 104,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 105,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 106,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 107,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 108,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 109,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 110,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 111,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 112,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 113,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 114,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 115,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 116,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 117,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 118,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 119,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 120,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 121,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 122,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 123,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 124,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 125,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 126,
+          "success": 0,
+          "warmup": 0
+        },
+        {
+          "delta": 0,
+          "drained": 0,
+          "errors": 2,
+          "first_error": "deadline has elapsed",
+          "reconnects": 2,
+          "session": 127,
+          "success": 0,
+          "warmup": 0
+        }
+      ],
+      "sessions_with_completions": 32,
+      "success": 33362,
+      "valid": false,
+      "warmup": 9461
+    },
+    {
+      "concurrency": 128,
+      "cpu_cores": 2.0937167878708944,
+      "cpu_ms_per_turn": 0.045570266665017456,
+      "cpu_sample_seconds": 4.9988740400000005,
+      "delta": 222536,
+      "delta_all": 282045,
+      "drained": 128,
+      "errors": 0,
+      "label": "candidate",
+      "max_ms": 12.125867,
+      "mock": {
+        "connections": 128,
+        "delta": 282045,
+        "errors": 0,
+        "full": 9166
+      },
+      "p50_ms": 2.612313,
+      "p99_ms": 6.197104,
+      "reconnects": 0,
+      "rps": 45944.8,
+      "rss_bytes": 26701824,
+      "rss_start_bytes": 26701824,
+      "sessions": [
+        {
+          "delta": 1438,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 0,
+          "success": 1485,
+          "warmup": 436
+        },
+        {
+          "delta": 1977,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 1,
+          "success": 2040,
+          "warmup": 513
+        },
+        {
+          "delta": 2046,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 2,
+          "success": 2112,
+          "warmup": 539
+        },
+        {
+          "delta": 1476,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 3,
+          "success": 1524,
+          "warmup": 437
+        },
+        {
+          "delta": 1468,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 4,
+          "success": 1516,
+          "warmup": 438
+        },
+        {
+          "delta": 1522,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 5,
+          "success": 1572,
+          "warmup": 447
+        },
+        {
+          "delta": 1501,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 6,
+          "success": 1550,
+          "warmup": 440
+        },
+        {
+          "delta": 1528,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 7,
+          "success": 1578,
+          "warmup": 440
+        },
+        {
+          "delta": 1467,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 8,
+          "success": 1515,
+          "warmup": 446
+        },
+        {
+          "delta": 1485,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 9,
+          "success": 1533,
+          "warmup": 446
+        },
+        {
+          "delta": 1471,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 10,
+          "success": 1519,
+          "warmup": 447
+        },
+        {
+          "delta": 1500,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 11,
+          "success": 1549,
+          "warmup": 444
+        },
+        {
+          "delta": 1486,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 12,
+          "success": 1534,
+          "warmup": 447
+        },
+        {
+          "delta": 1517,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 13,
+          "success": 1566,
+          "warmup": 442
+        },
+        {
+          "delta": 1566,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 14,
+          "success": 1616,
+          "warmup": 455
+        },
+        {
+          "delta": 1567,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 15,
+          "success": 1617,
+          "warmup": 460
+        },
+        {
+          "delta": 1453,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 16,
+          "success": 1500,
+          "warmup": 438
+        },
+        {
+          "delta": 1477,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 17,
+          "success": 1525,
+          "warmup": 443
+        },
+        {
+          "delta": 1483,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 18,
+          "success": 1531,
+          "warmup": 445
+        },
+        {
+          "delta": 1445,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 19,
+          "success": 1492,
+          "warmup": 441
+        },
+        {
+          "delta": 1507,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 20,
+          "success": 1556,
+          "warmup": 443
+        },
+        {
+          "delta": 1527,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 21,
+          "success": 1576,
+          "warmup": 453
+        },
+        {
+          "delta": 1545,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 22,
+          "success": 1594,
+          "warmup": 450
+        },
+        {
+          "delta": 1552,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 23,
+          "success": 1602,
+          "warmup": 441
+        },
+        {
+          "delta": 1638,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 24,
+          "success": 1691,
+          "warmup": 468
+        },
+        {
+          "delta": 1653,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 25,
+          "success": 1706,
+          "warmup": 465
+        },
+        {
+          "delta": 1703,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 26,
+          "success": 1758,
+          "warmup": 474
+        },
+        {
+          "delta": 1684,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 27,
+          "success": 1738,
+          "warmup": 457
+        },
+        {
+          "delta": 1755,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 28,
+          "success": 1812,
+          "warmup": 468
+        },
+        {
+          "delta": 1736,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 29,
+          "success": 1792,
+          "warmup": 470
+        },
+        {
+          "delta": 1797,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 30,
+          "success": 1855,
+          "warmup": 496
+        },
+        {
+          "delta": 1835,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 31,
+          "success": 1894,
+          "warmup": 484
+        },
+        {
+          "delta": 1829,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 32,
+          "success": 1888,
+          "warmup": 492
+        },
+        {
+          "delta": 1869,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 33,
+          "success": 1929,
+          "warmup": 503
+        },
+        {
+          "delta": 1950,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 34,
+          "success": 2013,
+          "warmup": 529
+        },
+        {
+          "delta": 1975,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 35,
+          "success": 2039,
+          "warmup": 537
+        },
+        {
+          "delta": 1933,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 36,
+          "success": 1996,
+          "warmup": 506
+        },
+        {
+          "delta": 1956,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 37,
+          "success": 2019,
+          "warmup": 506
+        },
+        {
+          "delta": 2010,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 38,
+          "success": 2075,
+          "warmup": 512
+        },
+        {
+          "delta": 2033,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 39,
+          "success": 2099,
+          "warmup": 539
+        },
+        {
+          "delta": 2024,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 40,
+          "success": 2090,
+          "warmup": 536
+        },
+        {
+          "delta": 2038,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 41,
+          "success": 2104,
+          "warmup": 524
+        },
+        {
+          "delta": 2042,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 42,
+          "success": 2108,
+          "warmup": 543
+        },
+        {
+          "delta": 2103,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 43,
+          "success": 2171,
+          "warmup": 550
+        },
+        {
+          "delta": 2066,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 44,
+          "success": 2132,
+          "warmup": 524
+        },
+        {
+          "delta": 2091,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 45,
+          "success": 2159,
+          "warmup": 540
+        },
+        {
+          "delta": 2096,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 46,
+          "success": 2163,
+          "warmup": 524
+        },
+        {
+          "delta": 2029,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 47,
+          "success": 2094,
+          "warmup": 518
+        },
+        {
+          "delta": 1467,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 48,
+          "success": 1515,
+          "warmup": 439
+        },
+        {
+          "delta": 1522,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 49,
+          "success": 1571,
+          "warmup": 442
+        },
+        {
+          "delta": 1535,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 50,
+          "success": 1585,
+          "warmup": 446
+        },
+        {
+          "delta": 1543,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 51,
+          "success": 1593,
+          "warmup": 457
+        },
+        {
+          "delta": 1547,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 52,
+          "success": 1597,
+          "warmup": 452
+        },
+        {
+          "delta": 1526,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 53,
+          "success": 1575,
+          "warmup": 452
+        },
+        {
+          "delta": 1562,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 54,
+          "success": 1612,
+          "warmup": 455
+        },
+        {
+          "delta": 1584,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 55,
+          "success": 1635,
+          "warmup": 459
+        },
+        {
+          "delta": 1619,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 56,
+          "success": 1671,
+          "warmup": 465
+        },
+        {
+          "delta": 1582,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 57,
+          "success": 1633,
+          "warmup": 449
+        },
+        {
+          "delta": 1684,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 58,
+          "success": 1739,
+          "warmup": 470
+        },
+        {
+          "delta": 1692,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 59,
+          "success": 1747,
+          "warmup": 465
+        },
+        {
+          "delta": 1678,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 60,
+          "success": 1732,
+          "warmup": 462
+        },
+        {
+          "delta": 1699,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 61,
+          "success": 1754,
+          "warmup": 465
+        },
+        {
+          "delta": 1723,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 62,
+          "success": 1779,
+          "warmup": 467
+        },
+        {
+          "delta": 1753,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 63,
+          "success": 1810,
+          "warmup": 476
+        },
+        {
+          "delta": 1806,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 64,
+          "success": 1864,
+          "warmup": 498
+        },
+        {
+          "delta": 1781,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 65,
+          "success": 1838,
+          "warmup": 484
+        },
+        {
+          "delta": 1844,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 66,
+          "success": 1904,
+          "warmup": 504
+        },
+        {
+          "delta": 1914,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 67,
+          "success": 1976,
+          "warmup": 507
+        },
+        {
+          "delta": 1882,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 68,
+          "success": 1942,
+          "warmup": 490
+        },
+        {
+          "delta": 1895,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 69,
+          "success": 1956,
+          "warmup": 498
+        },
+        {
+          "delta": 1943,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 70,
+          "success": 2006,
+          "warmup": 503
+        },
+        {
+          "delta": 2003,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 71,
+          "success": 2067,
+          "warmup": 516
+        },
+        {
+          "delta": 1995,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 72,
+          "success": 2060,
+          "warmup": 533
+        },
+        {
+          "delta": 1575,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 73,
+          "success": 1626,
+          "warmup": 458
+        },
+        {
+          "delta": 1525,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 74,
+          "success": 1575,
+          "warmup": 446
+        },
+        {
+          "delta": 1602,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 75,
+          "success": 1654,
+          "warmup": 462
+        },
+        {
+          "delta": 1616,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 76,
+          "success": 1668,
+          "warmup": 464
+        },
+        {
+          "delta": 1626,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 77,
+          "success": 1679,
+          "warmup": 466
+        },
+        {
+          "delta": 1643,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 78,
+          "success": 1696,
+          "warmup": 474
+        },
+        {
+          "delta": 1662,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 79,
+          "success": 1716,
+          "warmup": 463
+        },
+        {
+          "delta": 1647,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 80,
+          "success": 1700,
+          "warmup": 459
+        },
+        {
+          "delta": 1708,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 81,
+          "success": 1763,
+          "warmup": 465
+        },
+        {
+          "delta": 1753,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 82,
+          "success": 1809,
+          "warmup": 485
+        },
+        {
+          "delta": 1756,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 83,
+          "success": 1812,
+          "warmup": 489
+        },
+        {
+          "delta": 1762,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 84,
+          "success": 1819,
+          "warmup": 468
+        },
+        {
+          "delta": 1792,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 85,
+          "success": 1850,
+          "warmup": 479
+        },
+        {
+          "delta": 1770,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 86,
+          "success": 1827,
+          "warmup": 482
+        },
+        {
+          "delta": 1812,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 87,
+          "success": 1871,
+          "warmup": 476
+        },
+        {
+          "delta": 1865,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 88,
+          "success": 1925,
+          "warmup": 507
+        },
+        {
+          "delta": 1605,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 89,
+          "success": 1657,
+          "warmup": 458
+        },
+        {
+          "delta": 1610,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 90,
+          "success": 1662,
+          "warmup": 462
+        },
+        {
+          "delta": 1562,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 91,
+          "success": 1612,
+          "warmup": 453
+        },
+        {
+          "delta": 1612,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 92,
+          "success": 1664,
+          "warmup": 455
+        },
+        {
+          "delta": 1624,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 93,
+          "success": 1676,
+          "warmup": 456
+        },
+        {
+          "delta": 1596,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 94,
+          "success": 1647,
+          "warmup": 454
+        },
+        {
+          "delta": 1657,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 95,
+          "success": 1710,
+          "warmup": 451
+        },
+        {
+          "delta": 1659,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 96,
+          "success": 1712,
+          "warmup": 462
+        },
+        {
+          "delta": 1626,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 97,
+          "success": 1678,
+          "warmup": 462
+        },
+        {
+          "delta": 1717,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 98,
+          "success": 1773,
+          "warmup": 478
+        },
+        {
+          "delta": 1659,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 99,
+          "success": 1713,
+          "warmup": 466
+        },
+        {
+          "delta": 1730,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 100,
+          "success": 1786,
+          "warmup": 472
+        },
+        {
+          "delta": 1719,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 101,
+          "success": 1775,
+          "warmup": 476
+        },
+        {
+          "delta": 1724,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 102,
+          "success": 1780,
+          "warmup": 466
+        },
+        {
+          "delta": 1764,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 103,
+          "success": 1821,
+          "warmup": 479
+        },
+        {
+          "delta": 1780,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 104,
+          "success": 1838,
+          "warmup": 476
+        },
+        {
+          "delta": 1759,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 105,
+          "success": 1815,
+          "warmup": 482
+        },
+        {
+          "delta": 1781,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 106,
+          "success": 1838,
+          "warmup": 491
+        },
+        {
+          "delta": 1775,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 107,
+          "success": 1833,
+          "warmup": 472
+        },
+        {
+          "delta": 1779,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 108,
+          "success": 1836,
+          "warmup": 482
+        },
+        {
+          "delta": 1825,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 109,
+          "success": 1884,
+          "warmup": 506
+        },
+        {
+          "delta": 1818,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 110,
+          "success": 1877,
+          "warmup": 492
+        },
+        {
+          "delta": 1860,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 111,
+          "success": 1920,
+          "warmup": 493
+        },
+        {
+          "delta": 1837,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 112,
+          "success": 1896,
+          "warmup": 500
+        },
+        {
+          "delta": 1862,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 113,
+          "success": 1922,
+          "warmup": 507
+        },
+        {
+          "delta": 1815,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 114,
+          "success": 1873,
+          "warmup": 485
+        },
+        {
+          "delta": 1902,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 115,
+          "success": 1964,
+          "warmup": 503
+        },
+        {
+          "delta": 1907,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 116,
+          "success": 1968,
+          "warmup": 521
+        },
+        {
+          "delta": 1957,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 117,
+          "success": 2020,
+          "warmup": 523
+        },
+        {
+          "delta": 1992,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 118,
+          "success": 2056,
+          "warmup": 515
+        },
+        {
+          "delta": 1854,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 119,
+          "success": 1914,
+          "warmup": 498
+        },
+        {
+          "delta": 1879,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 120,
+          "success": 1940,
+          "warmup": 507
+        },
+        {
+          "delta": 1931,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 121,
+          "success": 1994,
+          "warmup": 510
+        },
+        {
+          "delta": 1895,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 122,
+          "success": 1956,
+          "warmup": 500
+        },
+        {
+          "delta": 1939,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 123,
+          "success": 2001,
+          "warmup": 523
+        },
+        {
+          "delta": 1916,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 124,
+          "success": 1978,
+          "warmup": 499
+        },
+        {
+          "delta": 1910,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 125,
+          "success": 1972,
+          "warmup": 503
+        },
+        {
+          "delta": 1987,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 126,
+          "success": 2051,
+          "warmup": 522
+        },
+        {
+          "delta": 1970,
+          "drained": 1,
+          "errors": 0,
+          "first_error": null,
+          "reconnects": 0,
+          "session": 127,
+          "success": 2034,
+          "warmup": 506
+        }
+      ],
+      "sessions_with_completions": 128,
+      "success": 229724,
+      "valid": true,
+      "warmup": 61359
+    }
+  ],
+  "seconds": 5.0,
+  "size": 1024,
+  "stats": false,
+  "threads": null,
+  "warmup": 1.5,
+  "workers": 4
+}

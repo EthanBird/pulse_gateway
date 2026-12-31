@@ -2,6 +2,8 @@
 
 本文介绍如何验证 C11 网关、管理台与发行包。各平台的实际构建状态以对应提交的 [Actions 运行记录](https://github.com/EthanBird/pulse_gateway/actions)为准。性能实验及复测方法见[HTTP 与 WebSocket 性能对比](performance.md)。旧版验证记录可在 [v0.2.1 文档](https://github.com/EthanBird/pulse_gateway/blob/v0.2.1/docs/verification.md)查阅。
 
+本次发行包的工作流记录可供交叉核对。[原生编译和协议回归](https://github.com/EthanBird/pulse_gateway/actions/runs/52979586784) · [systemd 安装与重启](https://github.com/EthanBird/pulse_gateway/actions/runs/52979880431) · [Windows 和 Linux 的压力及升级测试](https://github.com/EthanBird/pulse_gateway/actions/runs/52980017783)
+
 ## 本机构建与测试
 
 在仓库根目录执行。先按 [跨平台构建](../README.md#跨平台构建)安装 C11、CMake、Clang、wasm-ld、OpenSSL 和带 WebSocket 支持的 libcurl。以下示例使用 Python 3.12+。如果已经运行过 `build.py`，可复用生成的 `build/native`。
@@ -87,3 +89,5 @@ test "$(git -C ../rustgw rev-parse HEAD)" = a88187798a657031eeb319a3af51d40ff66a
 4. 正式打包使用 `main` 分支的构建。维护者先创建与 `VERSION` 一致的 Release 草稿，例如 `v0.3.0`。在 [Assemble release draft](../.github/workflows/package.yml) 中填入 Linux 与 Windows 的构建编号和 macOS 构建编号。同一次构建可填相同编号。工作流核对来源、源码、目标任务状态和产物 SHA-256，上传到现有草稿。发布由维护者另行执行。
 
 需要在同一台机器上复测时，使用与当前分支、提交完全匹配的构建编号运行[性能工作流](../.github/workflows/benchmark.yml)。Linux 与 Windows 分开运行，每个平台依次测量原版 rustgw 和 Pulse 的 HTTP 与 WebSocket 请求。详见[性能文档](performance.md)。
+
+[macOS 原生构建](https://github.com/EthanBird/pulse_gateway/actions/runs/52978372870)使用提交 `29fa7f2`。之后仅调整 Windows 的 WebSocket 调度策略。打包时验证 Apple 分支预处理结果和 ARM64 初始化函数的目标代码一致，其余网关源码、前端与构建输入逐字节核对。

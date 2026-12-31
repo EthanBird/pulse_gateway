@@ -49,7 +49,14 @@ jobs:
               select(.head_repository.full_name==$repo and .head_branch=="main"
                 and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch") | .head_sha')
             git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
-            git diff --exit-code "$commit" "$GITHUB_SHA" -- native graphics web VERSION build.py CMakeLists.txt tools/civet.py tools/unix-release.sh .github/workflows/portability.yml
+            inputs=(native graphics web VERSION build.py CMakeLists.txt tools/civet.py tools/unix-release.sh .github/workflows/portability.yml)
+            # A Windows-only scheduling change can leave the previous native
+            # Apple build fully equivalent. Check both its source and ARM64 code.
+            if [[ "$target" == macos-arm64 ]] && ! git diff --quiet "$commit" "$GITHUB_SHA" -- native/ws.c; then
+              python tools/verify_apple.py "$commit" "$GITHUB_SHA"
+              inputs+=(':(exclude)native/ws.c')
+            fi
+            git diff --exit-code "$commit" "$GITHUB_SHA" -- "${inputs[@]}"
             gh api "$api/jobs" | jq -e --arg name "$target" 'any(.jobs[]; .name==$name and .conclusion=="success")'
             info=$(gh api "$api/artifacts" | jq -ec --arg name "pulse-$target" '
               [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0]')
