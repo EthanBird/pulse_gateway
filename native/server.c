@@ -124,7 +124,18 @@ static bool is_admin(Req *r) {
         return false;
     return eq(header(r, "X-Pulse-UI"), "1");
 }
-static bool read_body(Req *r, size_t cap) {
+bool continue_upload(Req *r) {
+    const char *expect = header(r, "Expect");
+    if (!*expect)
+        return true;
+    if (strcasecmp(expect, "100-continue")) {
+        error_reply(r, 417, "Unsupported expectation");
+        return false;
+    }
+    static const char ack[] = "HTTP/1.1 100 Continue\r\n\r\n";
+    return write_raw(r, ack, sizeof ack - 1);
+}
+bool read_body(Req *r, size_t cap) {
     int64_t len = r->in->content_length;
     if (len > 0 && (uint64_t)len > cap) {
         error_reply(r, 413, "Payload too large");
@@ -132,6 +143,8 @@ static bool read_body(Req *r, size_t cap) {
     }
     if (len <= 0 && !*header(r, "Transfer-Encoding"))
         return true;
+    if (!continue_upload(r))
+        return false;
     if (len > 0) {
         const char *p = pulse_borrow_body(r->c, len);
         if (p) {
@@ -223,7 +236,7 @@ static void dispatch(Req *r, bool console) {
             error_reply(r, 400, "Unexpected upgrade body");
             return;
         }
-        if (read_body(r, PULSE_LIMIT))
+        if (starts(path, "/p/") || starts(path, "/providers/") || read_body(r, PULSE_LIMIT))
             forward_request(r);
     } else
         error_reply(r, 404, "Route not found");

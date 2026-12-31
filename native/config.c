@@ -8,7 +8,7 @@
 #endif
 
 const char *config_file = "config.json";
-static Mutex config_mu = MUTEX_INIT;
+static Mutex config_mu = MUTEX_INIT, writer_mu = MUTEX_INIT;
 static Snapshot *current;
 static bool invalid;
 static const char *relative(const char *path) {
@@ -25,7 +25,7 @@ static const char *relative(const char *path) {
 static const char *resolve(const char *s) {
     if (starts(s, "env:"))
         return trim(fallback(getenv(s + 4), ""));
-    if (starts(s, ")&&ends(s,") && strlen(s) > 3)
+    if (starts(s, "${") && ends(s, "}") && strlen(s) > 3)
         return trim(fallback(getenv(copy_n(s + 2, strlen(s) - 3)), ""));
     if (starts(s, "file:"))
         return trim(fallback(file_data(relative(s + 5), CONFIG_MAX, NULL), ""));
@@ -387,7 +387,9 @@ const char *config_apply(Req *r, const char *raw, bool save) {
         destroy(s);
         return err;
     }
-    lock(&config_mu);
+    /* Writers serialize durable edits and private credential cleanup. Readers
+     * only need the short reference-count and pointer publication sections. */
+    lock(&writer_mu);
     Snapshot *old = current;
     bool publish = true;
     if (old) {
@@ -400,17 +402,19 @@ const char *config_apply(Req *r, const char *raw, bool save) {
     }
     if (!*err && save && publish && !persist(raw))
         err = "Cannot write configuration";
+    lock(&config_mu);
     if (!*err) {
         invalid = false;
         if (publish) {
             s->revision = old ? old->revision + 1 : 1;
             s->refs = 1;
             current = s;
-            if (old && save)
-                r->cleanup_failed = !prune(old->original, s->original);
         }
     }
     unlock(&config_mu);
+    if (!*err && publish && old && save)
+        r->cleanup_failed = !prune(old->original, s->original);
+    unlock(&writer_mu);
     if (!publish || *err)
         destroy(s);
     else

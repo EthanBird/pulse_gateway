@@ -428,15 +428,24 @@ void forward_request(Req *r) {
         catalog(r);
         return;
     }
-    if (starts(field(p, "base_url"), "demo://")) {
+    const char *protocol = field(p, "protocol");
+    bool adapt = oauth_kind(p) || (eq(protocol, "anthropic") && !eq(r->path, "/v1/messages"));
+    bool offline = starts(field(p, "base_url"), "demo://");
+    if (r->scoped) {
+        if (!adapt && !offline && !eq(r->method, "HEAD") && r->in->content_length > 49152) {
+            if (!continue_upload(r))
+                return;
+            r->stream_upload = true;
+        } else if (!read_body(r, PULSE_LIMIT))
+            return;
+    }
+    if (offline) {
         if (r->upgrade)
             error_reply(r, 426, "Demo uses HTTP");
         else
             demo(r);
         return;
     }
-    const char *protocol = field(p, "protocol");
-    bool adapt = oauth_kind(p) || (eq(protocol, "anthropic") && !eq(r->path, "/v1/messages"));
     prepare(r, p, adapt || r->snap->count != 0);
     if (adapt) {
         if (r->upgrade) {

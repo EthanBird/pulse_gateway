@@ -24,11 +24,8 @@ def package(target, source, dest, version):
             shutil.copyfile(root / filename, stage / filename)
         shutil.copyfile(root / "demo.json", stage / "config.json")
         shutil.copytree(root / "docs", stage / "docs")
-        excluded = ["Blood", "nlohmann-json.txt"]
-        if not linux:
-            excluded.append("Linux")
         shutil.copytree(root / "licenses", stage / "licenses",
-                        ignore=shutil.ignore_patterns(*excluded))
+                        ignore=None if linux else shutil.ignore_patterns("Linux"))
         shutil.copyfile(root / "deploy/README.md", stage / "START-HERE.md")
         if linux:
             for filename in ("install.py", "pulse-gateway.service"):
@@ -55,6 +52,8 @@ def package(target, source, dest, version):
             offset = int.from_bytes(content[60:64], "little")
             if content[:2] != b"MZ" or content[offset:offset + 6] != b"PE\0\0\x64\x86":
                 raise RuntimeError("Expected a Windows x86_64 executable")
+            if b"gateway.dll\0" in content.lower():
+                raise RuntimeError("Executable still depends on the legacy gateway DLL")
             if not (stage / "licenses/windows").is_dir():
                 raise RuntimeError("Missing vcpkg notices")
             shutil.make_archive(str(archive.with_suffix("")), "zip", tmp, name)

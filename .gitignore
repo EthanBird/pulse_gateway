@@ -19,3 +19,5 @@ __pycache__/
 /tests/bench/target/
 
 *.pulse-secrets/
+
+/tests/bench/ws/target/

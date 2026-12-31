@@ -95,7 +95,9 @@ static const char *update_provider(Json *cfg, Json *body, const char *action, co
             return "无法安全保存密钥，请检查密钥格式和网关目录权限";
         set_str(body, "api_key", *staged);
     }
-    if (!item || !eq(base, field(item, "base_url"))) {
+    const char *previous =
+        fallback(field(item, "base_url"), fallback(field(item, "baseUrl"), field(item, "upstream")));
+    if (!item || !eq(base, previous)) {
         /* Changing origin drops all old headers and credential bindings. */
         Json *clean = cJSON_CreateObject();
         cJSON_AddStringToObject(clean, "name", name);

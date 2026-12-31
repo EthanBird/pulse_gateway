@@ -113,7 +113,8 @@ typedef struct Req {
         *bypass;
     size_t len;
     u64 start, revision, ttft;
-    bool sent, chunked, stats, http1, scoped, cleanup_failed, upgrade, sse, event_finished;
+    bool sent, chunked, stats, http1, scoped, cleanup_failed, upgrade, sse, event_finished,
+        stream_upload;
     int status;
     Header headers[128];
     int nheaders;

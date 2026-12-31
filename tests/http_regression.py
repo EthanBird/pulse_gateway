@@ -247,7 +247,7 @@ async def suite():
                      base_url=f"http://{HOST}:{upstream}", proxy_no_proxy=HOST)
                 for name in ("a", "b")
             ] + [dict(name="offline", base_url="demo://offline", models=["offline-model"])],
-            client_keys=[dict(key=k, label=k) for k in ("one", "two")],
+            client_keys=[dict(key=("${PULSE_TEST_KEY}" if k == "one" else k), label=k) for k in ("one", "two")],
             model_aliases={
                 "fast": {"provider": "a", "model": "pro"},
                 "tiny": {"provider": "a", "model": "expanded-model-v2"},
@@ -257,7 +257,7 @@ async def suite():
             path = Path(td) / "test.json"
             path.write_text(json.dumps(cfg))
             proc = subprocess.Popen([str(EXE), "--config", str(path), "--threads", "2"], cwd=td,
-                                    env=dict(os.environ, PULSE_ADMIN_TOKEN="admin-test"))
+                                    env=dict(os.environ, PULSE_ADMIN_TOKEN="admin-test", PULSE_TEST_KEY="one"))
             try:
                 for _ in range(150):
                     if proc.poll() is not None:

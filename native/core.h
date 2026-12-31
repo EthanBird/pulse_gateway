@@ -38,6 +38,8 @@ void transport_exit(void);
 const char *stats_text(void);
 bool send_head(Req *r, int status, const char *type, int64_t n, const char *body);
 bool write_raw(Req *r, const void *p, size_t n);
+bool read_body(Req *r, size_t cap);
+bool continue_upload(Req *r);
 bool hop(const char *s);
 const char *pulse_borrow_body(struct mg_connection *, int64_t);
 void pulse_finish_request(struct mg_connection *, int);

@@ -1,3 +1,6 @@
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
 /* OAuth and API key storage for the service account. Only opaque references
  * and public model names may leave this module. All JSON trees belong to the
  * caller's arena. Cross-request state uses independent, owned byte strings. */

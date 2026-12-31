@@ -1,9 +1,12 @@
 #include "core.h"
 #include <limits.h>
+#include <errno.h>
 /* One persistent easy handle per worker. TLS sessions, DNS and connection
  * reuse survive curl_easy_reset, but request headers and credentials do not. */
 static TLSVAR CURL *easy;
+static void direct_exit(void);
 void transport_exit(void) {
+    direct_exit();
     if (easy)
         curl_easy_cleanup(easy);
     easy = NULL;
@@ -18,6 +21,16 @@ typedef struct Transfer {
     Buf line, event;
 } Transfer;
 
+/* Pull only as much as libcurl can send. The client is backpressured by
+ * its upstream, regardless of the declared Content-Length. No rewind. */
+static size_t stream_read(char *data, size_t size, size_t count, void *arg) {
+    Req *r = arg;
+    int got = mg_read(r->c, data, size * count);
+    if (got <= 0)
+        return r->uploaded == (u64)r->in->content_length ? 0 : CURL_READFUNC_ABORT;
+    r->uploaded += (size_t)got;
+    return (size_t)got;
+}
 static size_t upload(char *data, size_t size, size_t count, void *arg) {
     Transfer *t = arg;
     size_t remaining = size * count, written = 0;
@@ -170,6 +183,12 @@ static size_t receive(char *data, size_t size, size_t count, void *arg) {
     return chunk(r, t->status, r->mime, data, n) ? n : CURL_WRITEFUNC_ERROR;
 }
 
+#include "direct.inc"
+static void direct_exit(void) {
+    direct_close();
+    free(local);
+    local = NULL;
+}
 int http_send(Req *r, const char *body, size_t len, int mode) {
     if (!easy)
         easy = curl_easy_init();
@@ -177,18 +196,20 @@ int http_send(Req *r, const char *body, size_t len, int mode) {
         return 502;
     CURL *h = easy;
     Transfer t = {.r = r, .mode = mode, .length = -1};
-    struct curl_slist list[129];
-    for (int i = 0; i < r->nheaders; i++) {
-        const Header *kv = r->headers + i;
-        list[i] = (struct curl_slist){fmt("%s: %s", kv->name, kv->value), list + i + 1};
-    }
-    list[r->nheaders] = (struct curl_slist){"Expect:", NULL};
     const char *method = mode == 1 ? "GET" : r->method;
     bool head = eq(method, "HEAD");
     r->response = (Buf){0};
     r->extra = (Buf){0};
     r->sse = false;
     CURLcode rc;
+    if (direct_try(&t, body, len, &rc))
+        goto finish;
+    struct curl_slist list[129];
+    for (int i = 0; i < r->nheaders; i++) {
+        const Header *kv = r->headers + i;
+        list[i] = (struct curl_slist){fmt("%s: %s", kv->name, kv->value), list + i + 1};
+    }
+    list[r->nheaders] = (struct curl_slist){"Expect:", NULL};
 #define OPT(k, v)                                                                                       \
     do {                                                                                                \
         rc = curl_easy_setopt(h, CURLOPT_##k, v);                                                       \
@@ -216,7 +237,12 @@ int http_send(Req *r, const char *body, size_t len, int mode) {
     OPT(WRITEDATA, &t);
     if (head)
         OPT(NOBODY, 1L);
-    else if (r->parts[0].start && mode < 3) {
+    else if (r->stream_upload) {
+        OPT(POST, 1L);
+        OPT(POSTFIELDSIZE_LARGE, (curl_off_t)r->in->content_length);
+        OPT(READFUNCTION, stream_read);
+        OPT(READDATA, r);
+    } else if (r->parts[0].start && mode < 3) {
         len = 0;
         for (int i = 0; i < 3; i++)
             len += (size_t)(r->parts[i].end - r->parts[i].start);
@@ -230,13 +256,14 @@ int http_send(Req *r, const char *body, size_t len, int mode) {
         OPT(POSTFIELDSIZE_LARGE, (curl_off_t)len);
         OPT(POSTFIELDS, body);
     }
-    if (!eq(method, "POST") && !head && (!eq(method, "GET") || len))
+    if (!eq(method, "POST") && !head && (!eq(method, "GET") || len || r->stream_upload))
         OPT(CUSTOMREQUEST, method);
     r->uploaded = len;
     rc = curl_easy_perform(h);
 done:
 #undef OPT
     curl_easy_reset(h);
+finish:
     if (rc != CURLE_OK || t.status < 200 || t.status > 599 ||
         (mode == 3 && (t.line.len || t.event.len))) {
         if (r->sent)

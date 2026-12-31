@@ -29,7 +29,7 @@ cc -std=gnu11 -O3 -flto -DNDEBUG -pthread \
     -DNO_SSL -DNO_CGI -DNO_FILES -DNO_CACHING -DUSE_IPV6 \
     -DUSE_STACK_SIZE=4194304 -DCJSON_NESTING_LIMIT=96 \
     -Ibuild -Ibuild/cdeps -I"$civet/include" -I"$curl_dir/include" -I"$ssl/include" \
-    native/*.c build/cdeps/cJSON.c "$civet/src/pulse_civet.c" \
+    native/*.c build/cdeps/cJSON.c build/cdeps/picohttpparser.c "$civet/src/pulse_civet.c" \
     "$curl_dir/release/lib/libcurl.a" "$ssl/lib/libssl.a" "$ssl/lib/libcrypto.a" \
     $link -lm -ldl -o build/pulse
 if [ "$(uname -s)" = Darwin ]; then

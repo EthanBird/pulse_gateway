@@ -94,7 +94,8 @@ jobs:
           wasm-ld --version
           vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
           python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          cmake --build build/native --config Release --target pulse_identity_fixture --parallel 2
+          cmake --build build/native --config Release --target pulse_identity_fixture adapter_tests --parallel 2
+          ./build/adapter_tests.exe
           if (Test-Path build/gateway.dll) { throw "Unexpected legacy DLL" }
           mkdir build/notices
           Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/*/copyright" | ForEach-Object {

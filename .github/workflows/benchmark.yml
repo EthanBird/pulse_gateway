@@ -1,9 +1,9 @@
-name: Compare native HTTP gateway builds
+name: Compare Pulse and rustgw HTTP and WebSocket performance
 on:
   workflow_dispatch:
     inputs:
       build_id:
-        description: Native release builds run ID for Linux and Windows on main
+        description: Native release builds run ID for this branch and commit
         type: string
         required: true
 permissions:
@@ -11,37 +11,83 @@ permissions:
   actions: read
 
 jobs:
-  benchmark:
-    if: github.ref == 'refs/heads/main'
-    name: ${{ matrix.target }}
+  # Build in parallel on separate hosts so compilation cannot perturb the timed runs.
+  rustgw-linux:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pure-c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: zane-i/llm-gateway-rs
+          ref: refs/tags/v1.0.1
+          persist-credentials: false
+      - name: Verify rustgw source and build its locked release profile
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = a88187798a657031eeb319a3af51d40ff66a3ae0
+          rustc --version
+          cargo build --release --locked --bin rustgw
+          sha256sum target/release/rustgw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustgw-linux-x86_64
+          path: target/release/rustgw
+          if-no-files-found: error
+          retention-days: 1
+
+  drivers:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pure-c'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
-            target: linux-x86_64
-            suffix: ''
-            archive: tar.gz
-            sha256: '487a341748a11393ede808d8ba3168b3ddc9a7b8fb0cdd899677794489775ce6'
-          - runner: windows-2025
-            target: windows-x86_64
-            suffix: .exe
-            archive: zip
-            sha256: 'ad4624f900a67a21051a5f3c1e9928263e3e927563d3de1b0374983b3c69f8f9'
+          - {runner: ubuntu-24.04, target: linux-x86_64, suffix: ''}
+          - {runner: windows-2025, target: windows-x86_64, suffix: .exe}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile HTTP and WebSocket load generators
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          for manifest in tests/bench/Cargo.toml tests/bench/ws/Cargo.toml; do
+            cargo build --locked --release --manifest-path "$manifest" --target-dir build/driver
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drivers-${{ matrix.target }}
+          path: |
+            build/driver/release/pulse-bench${{ matrix.suffix }}
+            build/driver/release/pulse-wsbench${{ matrix.suffix }}
+          if-no-files-found: error
+          retention-days: 1
+
+  benchmark:
+    needs: [rustgw-linux, drivers]
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux-x86_64, suffix: ''}
+          - {runner: windows-2025, target: windows-x86_64, suffix: .exe}
     defaults:
       run:
         shell: bash
     env:
       TARGET: ${{ matrix.target }}
       SUFFIX: ${{ matrix.suffix }}
+      BASELINE: build/baseline/rustgw${{ matrix.suffix }}
+      CANDIDATE: build/candidate/pulse${{ matrix.suffix }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Check candidate provenance and source revision
+      - name: Verify the exact Pulse revision, successful target and artifact digest
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.build_id }}
@@ -49,75 +95,86 @@ jobs:
           set -euo pipefail
           [[ "$RUN" =~ ^[0-9]+$ ]]
           api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
-          commit=$(gh api "$api" | jq -er --arg repo "$GITHUB_REPOSITORY" '
-            select(.head_repository.full_name==$repo and .head_branch=="main"
-              and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch") | .head_sha' | tr -d '\r')
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
-          git diff --exit-code "$commit" "$GITHUB_SHA" -- src native graphics web package.blood build.py CMakeLists.txt tools/civet.py tools/unix-release.sh
-          gh api "$api/jobs" | jq -e --arg name "$TARGET" 'any(.jobs[]; .name==$name and .conclusion=="success")'
-          gh api "$api/artifacts" | jq -e --arg name "pulse-$TARGET" '
-            [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0] | {name,digest}'
-          echo "Benchmarking $commit from build $RUN"
+          gh api "$api" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" '
+            .head_repository.full_name==$repo and .head_branch==$branch and .head_sha==$sha
+              and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch"'
+          for attempt in {1..48}; do
+            state=$(gh api "$api/jobs" | jq -r --arg name "$TARGET" '[.jobs[] | select(.name==$name)] | first | .conclusion // "waiting"' | tr -d '\r')
+            case "$state" in
+              success) break ;;
+              waiting) sleep 10 ;;
+              *) echo "Build ended with $state"; exit 1 ;;
+            esac
+          done
+          test "$state" = success
+          info=$(gh api "$api/artifacts" | jq -ec --arg name "pulse-$TARGET" '
+            [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0]')
+          id=$(jq -r .id <<<"$info" | tr -d '\r')
+          digest=$(jq -r .digest <<<"$info" | tr -d '\r')
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p build/results build/baseline
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > build/candidate.zip
+          echo "${digest#sha256:}  build/candidate.zip" | sha256sum -c -
+          python -m zipfile -e build/candidate.zip build/candidate
+          test -f "$CANDIDATE"
+          echo "baseline=rustgw-v1.0.1 candidate=Pulse-$GITHUB_SHA run=$RUN"
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.build_id }}
-          name: pulse-${{ matrix.target }}
-          path: build/new
-      - name: Download and verify the released baseline
-        env:
-          EXT: ${{ matrix.archive }}
-          DIGEST: ${{ matrix.sha256 }}
+          name: drivers-${{ matrix.target }}
+          path: build/driver
+      - if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with:
+          name: rustgw-linux-x86_64
+          path: build/baseline
+      - if: runner.os == 'Windows'
+        name: Verify published rustgw v1.0.1 Windows executable
         run: |
           set -euo pipefail
-          cd build
-          name="pulse-v0.1.0-$TARGET"
-          curl -fsSL --retry 3 "https://github.com/EthanBird/pulse_gateway/releases/download/v0.1.0/$name.$EXT" -o "$name.$EXT"
-          echo "$DIGEST  $name.$EXT" | sha256sum -c -
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            python -m zipfile -e "$name.zip" .
-            test -f "$name/gateway.dll"
-            test -f new/gateway.dll
-          else
-            tar -xzf "$name.tar.gz"
-            chmod +x "$name/pulse" new/pulse
+          curl -fsSL --retry 3 https://github.com/zane-i/llm-gateway-rs/releases/download/v1.0.1/rustgw-v1.0.1-windows-x86_64-gnu.exe -o "$BASELINE"
+          echo "e76d3c14869784de3814d35de08d159cdfb5581d4830c90af317f9e63935a0da  $BASELINE" | sha256sum -c -
+      - name: Identify both programs on the same host
+        id: ready
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            chmod +x "$CANDIDATE" "$BASELINE" build/driver/pulse-{bench,wsbench}
           fi
-          sha256sum "$name/pulse$SUFFIX" "new/pulse$SUFFIX"
-      - name: Build the local load generator and mock
+          sha256sum "$BASELINE" "$CANDIDATE" "build/driver/pulse-bench$SUFFIX" "build/driver/pulse-wsbench$SUFFIX"
+      - name: Measure HTTP paths with statistics off and on
         run: |
-          set -euo pipefail
-          rustc --version
-          cargo build --locked --release --manifest-path tests/bench/Cargo.toml --target-dir build/driver
-          mkdir -p build/results
-      - name: Compare Pulse v0.1.0 with the candidate
-        id: compare
+          "build/driver/pulse-bench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" \
+            --warmup 1 --seconds 5 --stats both --path both --concurrency 16,32,64,128 \
+            --output build/results/http.json
+      - name: Measure WebSocket throughput and latency
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
-          set -euo pipefail
-          "build/driver/release/pulse-bench$SUFFIX" \
-            --baseline "build/pulse-v0.1.0-$TARGET/pulse$SUFFIX" --candidate "build/new/pulse$SUFFIX" \
-            --path both --stats both --concurrency 16,32,64,128 --warmup 1 --seconds 5 \
-            --output build/results/pulse.json
-      - name: Run rustgw v1.0.1 on the same Windows runner
-        if: runner.os == 'Windows' && !cancelled() && steps.compare.outcome != 'skipped'
+          "build/driver/pulse-wsbench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" \
+            --concurrency 8,16,32,64,128 --warmup 1.5 --seconds 5 --output build/results/ws.json
+      - name: Measure WebSocket overhead with statistics enabled
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 https://github.com/zane-i/llm-gateway-rs/releases/download/v1.0.1/rustgw-v1.0.1-windows-x86_64-gnu.exe -o build/rustgw.exe
-          echo 'e76d3c14869784de3814d35de08d159cdfb5581d4830c90af317f9e63935a0da  build/rustgw.exe' | sha256sum -c -
-          build/driver/release/pulse-bench.exe --candidate build/rustgw.exe --skip-direct \
-            --path both --stats both --concurrency 16,32,64,128 --warmup 1 --seconds 5 \
-            --output build/results/rustgw.json
-      - name: Measure scheduling sensitivity on short requests
-        if: success()
+          "build/driver/pulse-wsbench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" \
+            --concurrency 32 --warmup 1.5 --seconds 5 --stats --output build/results/ws-stats.json
+      - name: Log compact JSON in independently identifiable Base64 chunks
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
-          set -euo pipefail
-          for workers in 4 128; do
-            "build/driver/release/pulse-bench$SUFFIX" --candidate "build/new/pulse$SUFFIX" --skip-direct \
-              --path scoped --stats off --concurrency 16,32,64,128 --warmup 1 --seconds 5 \
-              --threads "$workers" --output "build/results/threads-$workers.json"
-          done
+          python - <<'PY'
+          import base64, hashlib, json, os
+          from pathlib import Path
+          for path in sorted(Path("build/results").glob("*.json")):
+              data = json.loads(path.read_bytes())
+              raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+              encoded = base64.b64encode(raw).decode("ascii")
+              size = 1024
+              chunks = (len(encoded) + size - 1) // size
+              key = f"{os.environ['TARGET']} {path.name}"
+              print("PULSE_JSON_SHA256", key, hashlib.sha256(raw).hexdigest())
+              for i in range(chunks):
+                  print("PULSE_JSON", key, f"{i+1}/{chunks}", encoded[i*size:(i+1)*size])
+          PY
       - uses: actions/upload-artifact@v4
-        if: always() && steps.compare.outcome != 'skipped'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         with:
           name: benchmark-${{ matrix.target }}
           path: build/results/*.json

@@ -55,6 +55,20 @@ with tarfile.open(archive) as tar:
         if not dest.exists() or dest.read_bytes()!=data:
             dest.write_bytes(data)
 
+revision = "dd573d8fa9264c646a400e96ce9f07dea6f156e4"
+archive = deps / "pico.tgz"
+if not archive.exists():
+    urllib.request.urlretrieve(f"https://codeload.github.com/h2o/picohttpparser/tar.gz/{revision}", archive)
+if hashlib.sha256(archive.read_bytes()).hexdigest() != "242e0de712cbaf326a507028101916ab8310b34fd4eef112339c71fcbb02a753":
+    sys.exit("picohttpparser checksum failed")
+with tarfile.open(archive) as tar:
+    for name in ("picohttpparser.c","picohttpparser.h"):
+        data = tar.extractfile(f"picohttpparser-{revision}/{name}").read()
+        dest = deps / name
+        if not dest.exists() or dest.read_bytes()!=data:
+            dest.write_bytes(data)
+
+
 def run(*args):
     subprocess.run(args, cwd=root, check=True)
 
