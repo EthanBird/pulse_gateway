@@ -8,13 +8,27 @@ Pulse 为多个模型服务提供统一的 OpenAI 兼容入口。你可以在管
 
 Blood 负责推理接口、路由、鉴权、配置校验、管理 API、SSE 转换和 WebSocket 续传。管理台的图表计算由 Blood 编译成 WebAssembly，与前端资源一起嵌入网关。部署时无需运行原版 rustgw、Python 或 Node 服务。
 
+[下载各平台运行包](https://github.com/EthanBird/pulse_gateway/releases/latest) · [安装和服务器部署](deploy/README.md) · [原版兼容性与性能测试](docs/verification.md)
+
 ![Pulse 管理台，显示本地演示数据](docs/dashboard.png)
 
-[手机布局](docs/mobile.png) · [测试与性能](docs/verification.md) · [真实上游示例](config.example.json)
+[手机布局](docs/mobile.png) · [真实上游示例](config.example.json)
 
 ## 启动
 
-先按[跨平台构建](#跨平台构建)准备依赖。在 Debian 13 x86-64 上可直接从源码启动演示网关。
+在 [Releases](https://github.com/EthanBird/pulse_gateway/releases/latest) 下载与系统和 CPU 对应的压缩包，核对 SHA256SUMS.txt 并完整解压。在解压目录中运行以下命令。
+
+| 使用场景 | 启动方式 |
+| --- | --- |
+| Linux、macOS 本机体验 | `./pulse --config config.json` |
+| Windows PowerShell | `.\pulse.exe --config config.json` |
+| Ubuntu 服务器 | `sudo python3 -I install.py` 安装 [systemd 服务](deploy/README.md#ubuntu-服务器安装)，仅监听回环并自动生成管理令牌和客户端密钥 |
+
+Linux 发行包采用静态链接，访问 HTTPS 上游时系统应安装 CA 证书。macOS 包使用本地签名，未经 Apple 公证。Windows 包附带应用 DLL，若缺少 MSVC 运行库请按[运行说明](deploy/README.md)安装。
+
+### 从源码启动
+
+下面的命令适用于 Debian 13 x86-64。请先按[跨平台构建](#跨平台构建)准备依赖。
 
 ```sh
 git clone https://github.com/EthanBird/pulse_gateway.git
@@ -22,8 +36,6 @@ cd pulse_gateway
 python3 build.py
 ./build/pulse --config config.json --threads 32
 ```
-
-若已下载 Linux x86-64 运行包，在解压目录执行 `./pulse --config config.json`。运行包使用 Debian 13 的动态库，要求带 WebSocket 的 libcurl 8.13+、libcrypto 3、glibc 和 libstdc++。
 
 构建脚本首次运行会复制 [demo.json](demo.json) 到被 Git 忽略的 config.json，已有配置保持原样。浏览器打开 [本机管理台](http://127.0.0.1:8126/) 或 `/panel/`。默认只监听回环，演示上游均使用内置响应，不会向模型服务发送网络请求。概览标有「演示数据」时，指标和拓扑使用预设样本。点击标签切换成实际流量。请求日志始终显示经过网关的请求。接入真实地址会自动关闭样本视图。
 
@@ -74,10 +86,10 @@ curl http://127.0.0.1:8126/v1/chat/completions \
 
 | 目标 | 路径与验证情况 |
 | --- | --- |
-| Linux x86-64 | Debian 13 完整构建和测试通过。系统包包括 clang、lld、cmake、g++、libcurl4-openssl-dev、libssl-dev |
-| Linux ARM64 | 已从 x86-64 交叉编译 Blood 核心静态库，整机联调待验证 |
-| macOS Apple Silicon | 目标为 macOS 15+，需 Xcode 命令行工具。使用 Apple libtool 归档，整机构建待验证 |
-| Windows 10/11 x64 | Blood 的 Windows 支持处于实验阶段。单独构建 gateway.dll 和导入库，使用原生 MSVC 工具链，整机构建待验证 |
+| Linux x86-64 | Debian 13 源码构建和 Ubuntu 24.04 静态包、systemd 服务测试通过。源码构建依赖包括 clang、lld、cmake、g++、libcurl4-openssl-dev、libssl-dev |
+| Linux ARM64 | Ubuntu 24.04 ARM64 原生编译，HTTP、WebSocket 集成测试与 systemd 服务测试通过 |
+| macOS Apple Silicon | macOS 26 原生构建和集成测试通过。虽然部署目标设置为 15，但 OpenSSL 来自 macOS 26，早期系统尚未验证。源码编译需要 Xcode 命令行工具 |
+| Windows 10/11 x64 | Windows Server 2025 x64 上使用 MSVC 构建 EXE 和 Blood DLL，HTTP 和 WebSocket 集成测试通过。Blood Windows 支持处于实验阶段 |
 
 macOS 安装 [Blood](https://github.com/anomalyco/blood) 后执行
 
@@ -91,7 +103,7 @@ python3 build.py "-DCMAKE_PREFIX_PATH=$(brew --prefix curl);$(brew --prefix open
 Windows 按 [Blood 官方指南](https://github.com/anomalyco/blood/blob/v0.0.28/docs/windows-bootstrap.md) 安装，并在 x64 Native Tools Developer PowerShell 中运行。请确保 LLVM 的 clang.exe、lld-link.exe、wasm-ld.exe、MSVC 的 lib.exe 以及 vcpkg 在路径中。
 
 ```powershell
-vcpkg install curl:x64-windows openssl:x64-windows
+vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
 python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 .\build\pulse.exe --config config.json
 ```
@@ -106,4 +118,4 @@ Windows 运行时请保留同目录的 gateway.dll 和依赖 DLL。仓库内提�
 
 ## 许可
 
-Pulse 采用 [MIT 许可](LICENSE)，保留原项目 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs) 的版权声明。字体、界面图标和 CivetWeb 的许可见 [licenses](licenses/)。
+Pulse 采用 [MIT 许可](LICENSE)，保留原项目 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs) 的版权声明。Blood、字体、图标、CivetWeb 及发行包所用依赖的许可见 [licenses](licenses/)。

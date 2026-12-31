@@ -1,0 +1,99 @@
+name: Assemble release draft
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Native build run for Linux and Windows
+        type: string
+        required: true
+      apple_id:
+        description: Native build run for Apple Silicon (may equal build_id)
+        type: string
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check source revisions and download verified native binaries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_RUN: ${{ inputs.build_id }}
+          APPLE_RUN: ${{ inputs.apple_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/artifacts
+          for target in linux-x86_64 linux-arm64 windows-x86_64 macos-arm64; do
+            run="$BASE_RUN"
+            if [[ "$target" == macos-arm64 ]]; then run="$APPLE_RUN"; fi
+            [[ "$run" =~ ^[0-9]+$ ]]
+            api="repos/$GITHUB_REPOSITORY/actions/runs/$run"
+            commit=$(gh api "$api" | jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.head_repository.full_name==$repo and .head_branch=="main"
+                and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch") | .head_sha')
+            git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+            git diff --exit-code "$commit" "$GITHUB_SHA" -- src native graphics web package.blood build.py CMakeLists.txt
+            gh api "$api/jobs" | jq -e --arg name "$target" 'any(.jobs[]; .name==$name and .conclusion=="success")'
+            info=$(gh api "$api/artifacts" | jq -ec --arg name "pulse-$target" '
+              [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0]')
+            id=$(jq -r .id <<<"$info")
+            digest=$(jq -r .digest <<<"$info")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            zip="build/artifacts/pulse-$target.zip"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip"
+            echo "${digest#sha256:}  $zip" | sha256sum -c -
+          done
+      - id: package
+        name: Assemble four distributions and verify the checksum manifest
+        run: |
+          python tools/package.py
+          version=$(sed -n 's/^ *version: "\([0-9][0-9.]*\)".*/v\1/p' package.blood)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cd build/dist
+          test "$(wc -l < SHA256SUMS.txt)" = 4
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          if-no-files-found: error
+          path: build/dist/
+
+  stage:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist
+      - name: Attach packages to an existing draft without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.assemble.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          gh release upload "$VERSION" -R "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt pulse-*.tar.gz pulse-*.zip
