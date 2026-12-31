@@ -75,6 +75,13 @@ jobs:
         name: Link with static curl and OpenSSL
         run: sh tools/unix-release.sh
       - if: runner.os == 'Windows'
+        name: Restore vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-pulse-x64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: vcpkg-pulse-x64-
+      - if: runner.os == 'Windows'
         name: Build Windows EXE and Blood DLL
         shell: pwsh
         run: |
