@@ -888,7 +888,7 @@ async function edit(b) {
   const result = await api('edit', b)
   modal.close()
   await refresh(true)
-  toast('配置已保存并生效')
+  toast(result.warning || '配置已保存并生效')
   return result
 }
 const input = (label, name, v = '', placeholder = '', other = '') =>

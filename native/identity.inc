@@ -271,12 +271,14 @@ static void ensure_loaded(Profile &p, const S &key) {
 static bool replace_profile(const S &key, const Json &value) {
     auto p = profile(key);
     lock_guard guard(p->lock);
-    if (value.is_null() ? !erase_secret("oauth:" + key) : !save_secret("oauth:" + key, value))
+    if (!value.is_null() && !save_secret("oauth:" + key, value))
         return false;
+    // Even if a read-only volume prevents unlinking, a logout invalidates
+    // the in-process token immediately. Report the disk failure to the admin.
     p->value = value;
     p->loaded = true;
     p->failed = false;
-    return true;
+    return !value.is_null() || erase_secret("oauth:" + key);
 }
 static S profile_status(Profile &p) {
     if (!p.value.is_object() || member(p.value, "access_token").empty())

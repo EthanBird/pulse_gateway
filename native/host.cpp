@@ -158,7 +158,7 @@ struct Request {
     u64 uploaded = 0;
     int64_t first_us = -1;
     S adapter, adapter_path, project, translated, event_data, event_state, staged_key, oauth;
-    bool event_finished = false;
+    bool event_finished = false, cleanup_failed = false;
     S poolkey, close_reason, provider, label, model, permit, pending, items, wire;
     unique_ptr<Socket> ws;
     Request(mg_connection *c) : c(c), in(mg_get_request_info(c)), snap(atomic_load(&current)) {}
@@ -402,8 +402,10 @@ HOST_API bool pg_publish(SLICE(raw), SLICE(resolved), SLICE(bind), u64 reload, b
             clean_keys(old->raw,next->raw);
             clean_oauth(old->raw,next->raw);
         } catch (const exception &) {
-            cerr << "Could not remove an unused provider credential." << endl;
+            req->cleanup_failed = true;
         }
+        if (req->cleanup_failed)
+            cerr << "Could not remove an unused provider credential. Check the private directory." << endl;
     }
     last_error.clear();
     return true;
@@ -565,6 +567,8 @@ HOST_API u64 pg_read(u64 mode, SLICE(key), char *dst, size_t cap) {
     if (mode == 3)
         s = digest(k);
     if (mode == 4) {
+        if (k == "cleanup" && req->cleanup_failed)
+            s = "failed";
         if (k == "project")
             s = req->project;
         if (k == "event_state")

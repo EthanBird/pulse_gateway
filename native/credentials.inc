@@ -158,7 +158,8 @@ static void clean_keys(const S &old_cfg, const S &new_cfg) {
     if (previous.is_object() && previous.contains("providers"))
         for (const auto &p : previous["providers"]) {
             auto id = member(p, "api_key");
-            if (id.size() == 70 && !id.rfind("vault:", 0) && new_cfg.find(id) == S::npos)
-                erase_secret(id);
+            if (id.size() == 70 && !id.rfind("vault:", 0) && new_cfg.find(id) == S::npos &&
+                !erase_secret(id))
+                req->cleanup_failed = true;
         }
 }

@@ -50,6 +50,8 @@ class Identity:
         self.calls = Counter()
         self.authorizations = {}
         self.error = None
+        self.project_available = False
+        self.partial = False
 
     async def handle(self, req):
         try:
@@ -127,7 +129,9 @@ class Identity:
         self.calls["agy", rpc] += 1
         if rpc == "loadCodeAssist":
             assert (await req.json())["metadata"]["ideType"] == "ANTIGRAVITY"
-            return web.json_response({"cloudaicompanionProject": "demo"})
+            if not self.project_available:
+                return web.json_response({"cloudaicompanionProject": None})
+            return web.json_response({"cloudaicompanionProject": {"id": "demo"}})
         if rpc == "fetchAvailableModels":
             assert (await req.json())["project"] == "demo"
             return web.json_response({"models": {MODELS["agy"]: {}}})
@@ -141,6 +145,8 @@ class Identity:
                 "promptTokenCount": 4, "candidatesTokenCount": 2, "totalTokenCount": 6}}}
         if rpc == "streamGenerateContent":
             assert req.query["alt"] == "sse"
+            if self.partial:
+                del response["response"]["candidates"][0]["finishReason"]
             return sse(response)
         return web.json_response(response)
 
@@ -202,6 +208,17 @@ async def exercise(http, base, config, identity):
 
     await admin("oauth/client", {"auth": "agy", "client_id": APP, "client_secret": SECRET})
     assert (await admin("oauth/status", agy))["configured"] is True
+    # A successful Google token exchange alone does not grant access to Agy.
+    denied = await start(agy)
+    await request(denied["url"], {}, expected=(400,))
+    assert (await admin("oauth/status", {"flow": denied["flow"]}))["status"] == "failed"
+    assert (await admin("oauth/status", agy))["status"] == "disconnected"
+    assert identity.calls["agy", "authorization_code"] == identity.calls["agy", "loadCodeAssist"] == 1
+    assert not identity.calls["agy", "fetchAvailableModels"]
+    identity.calls.clear()
+    identity.project_available = True
+    print("PASS automatic Agy callback rejects an account without a Cloud Code project")
+
     for who, template, protocol, origin in (
         (codex, "openai-codex", "codex", CODEX), (agy, "agy", "agy", AGY)
     ):
@@ -220,8 +237,11 @@ async def exercise(http, base, config, identity):
                     "protocol": protocol, "base_url": "https://" + origin, "models": []}
         await request("/admin/edit", ADMIN, {**provider, "base_url": base}, (409,))
         await admin("edit", provider)
-        probe = await admin("providers/test", {"name": name})
-        assert probe["ok"] and MODELS[auth] in probe["models"] and probe["ms"] >= 0, probe
+        probes = await asyncio.gather(*(admin("providers/test", {"name": name}) for _ in range(3)))
+        for probe in probes:
+            assert probe["ok"] and MODELS[auth] in probe["models"] and probe["ms"] >= 0, probe
+        directory = json.loads(await request("/p/" + name + "/v1/models", CLIENT))
+        assert MODELS[auth] in {item["id"] for item in directory["data"]}
         state = await admin("state")
         saved = next(row for row in state["settings"]["providers"] if row["name"] == name)
         assert saved["auth"] == auth and saved["oauth_status"] == "connected"
@@ -247,6 +267,19 @@ async def exercise(http, base, config, identity):
     assert identity.calls["openai", "inference"] == 3
     assert identity.calls["agy", "generateContent"] == identity.calls["agy", "streamGenerateContent"] == 1
     print("PASS token refresh, Codex Responses SSE, Codex and Agy chat JSON/SSE")
+
+    identity.partial = True
+    async with http.post(base + "/p/google-fixture/v1/chat/completions", headers=CLIENT,
+                         json={**chat, "model": MODELS["agy"], "stream": True}) as res:
+        assert res.status == 200
+        try:
+            async for line in res.content:
+                assert b"[DONE]" not in line
+        except aiohttp.ClientPayloadError:
+            pass
+        else:
+            raise AssertionError("missing finishReason must not be treated as stream completion")
+    print("PASS truncated Agy stream omits the completion marker and closes the connection")
 
     vault = Path(str(config) + ".pulse-secrets")
     entries = set(vault.glob("*.dat"))

@@ -353,6 +353,7 @@ const providerUI = (() => {
       editedCredential = false,
       autoEnv = false,
       configured,
+      managed = false,
       flow,
       checkTimer,
       version = 0
@@ -459,12 +460,15 @@ const providerUI = (() => {
       $('#up-oauth-error').textContent = message
       const setup = $('#up-client')
       if (setup) {
-        setup.hidden = configured !== false || connected || pending || loading
-        if (!setup.hidden) setup.open = true
+        setup.hidden = managed || configured === undefined || connected || pending || loading
+        if (!setup.hidden && !configured) setup.open = true
+        if (managed && !configured && !message)
+          $('#up-oauth-error').textContent = '请检查网关环境变量，客户端 ID 和密钥必须成对配置。'
       }
       const loginText = t.auth === 'agy' ? '使用 Google 账号登录' : '使用 ChatGPT 登录'
       $('#up-login-actions').innerHTML = connected
-        ? button('unlink', '退出登录', 'log-out') + '<small>保存并应用后使用此账号</small>'
+        ? button('unlink', '退出登录', 'log-out') +
+          (p ? '<small>授权已生效，退出登录可清除。</small>' : '<small>授权已保存，仍需保存上游配置。退出登录可清除授权。</small>')
         : pending || loading
           ? (pending ? button('reopen', '重新打开', 'external-link') : '') + button('cancel', '取消登录')
           : status === 'checking'
@@ -475,7 +479,7 @@ const providerUI = (() => {
                 'external-link',
                 'btn primary',
               )
-      if (control('login') && setup && !setup.hidden) control('login').disabled = true
+      if (control('login') && setup && !configured) control('login').disabled = true
     }
     async function profile() {
       const id = ++version
@@ -488,6 +492,7 @@ const providerUI = (() => {
         const r = await api('oauth/status', identity())
         if (!active || version !== id) return
         configured = r.configured
+        managed = !!r.client_managed
         oauthView(r.status)
         if (r.status === 'connected') applyModels(r.models, !p)
       } catch (e) {
@@ -678,13 +683,19 @@ const providerUI = (() => {
       const client_id = f.client_id.value.trim(),
         client_secret = f.client_secret.value.trim()
       if (!client_id || !client_secret) throw Error('请填写 Google 桌面客户端 ID 和密钥。')
+      if (configured && !confirm('更换共用的 Google 客户端可能需要所有 Agy 账号重新登录。继续更换？')) return
       const el = control('client'),
         idField = f.client_id,
         secretField = f.client_secret
       el.disabled = true
       try {
         await api('oauth/client', { auth: 'agy', client_id, client_secret })
-        if (active) await profile()
+        if (active) {
+          configured = true
+          $('#up-client').open = false
+          $('#up-import-status').textContent = '已保存应用设置，需要更换时请重新填写。'
+          await profile()
+        }
       } finally {
         idField.value = secretField.value = ''
         el.disabled = false
@@ -733,10 +744,10 @@ const providerUI = (() => {
       }
       save.disabled = true
       try {
-        await api('edit', payload)
+        const updated = await api('edit', payload)
         if (active) modal.close()
         await refresh(true)
-        toast('上游配置已保存并生效')
+        toast(updated.warning || '上游配置已保存并生效')
       } catch (e) {
         if (active) error(e.message)
         else toast(e.message)

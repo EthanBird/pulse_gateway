@@ -120,6 +120,10 @@ fn edit(data: [u8]) needs { IO } {
     let raw = std.json.format_pretty(cfg.encode()) ?? cfg.encode()
     let err = apply(raw,true)
     if !err.is_empty() { error(409,err); return }
+    if read(4,"cleanup") == "failed" {
+        json(200,"{\"ok\":true,\"warning\":\"配置已更新，但旧凭据未能删除。请检查私有目录权限并撤销旧凭据。\"}")
+        return
+    }
     json(200,"{\"ok\":true,\"key\":${q(secret)}}")
 }
 fn stats_on(cfg: std.json.Value) -> bool {

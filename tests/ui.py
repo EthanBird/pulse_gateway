@@ -137,6 +137,10 @@ def check_providers(page, url, path):
     assert not configured and field("client_secret").input_value() == "fixture-secret"
     assert not upload.input_value()
     tap("client")
+    page.locator('#up-client:not([open]) summary').click()
+    assert field("client_id").is_visible() and not field("client_id").input_value()
+    assert not field("client_secret").input_value()
+    page.locator("#up-client summary").click()
     tap("login")
     page.locator("#up-progress summary").click()
     assert "51121" in page.locator("#up-tunnel").inner_text()

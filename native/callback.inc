@@ -35,7 +35,8 @@ static void clean_oauth(const S &old_raw, const S &new_raw) {
             auto key = a + ":" + n;
             lock_guard guard(flows_lock);
             invalidate_locked(key);
-            replace_profile(key, nullptr);
+            if (!replace_profile(key, nullptr))
+                req->cleanup_failed = true;
         }
     }
 }
@@ -245,6 +246,8 @@ static void admin_identity(Request &r, const S &path, string_view body) {
     if (path == "/admin/oauth/status") {
         Json data = valid_profile(name) ? public_profile(key) : Json{{"status", "disconnected"}};
         data["configured"] = !member(application(auth), "client_id").empty();
+        data["client_managed"] = auth == "agy" && (!env_str("PULSE_AGY_CLIENT_ID").empty() ||
+                                                   !env_str("PULSE_AGY_CLIENT_SECRET").empty());
         return json_reply(r, data);
     }
     if (!valid_profile(name))
