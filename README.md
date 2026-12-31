@@ -8,7 +8,7 @@ Pulse 为多个模型服务提供统一的 OpenAI 兼容入口。你可以在管
 
 Blood 负责推理接口、路由、鉴权、配置校验、管理 API、SSE 转换和 WebSocket 续传。管理台的图表计算由 Blood 编译成 WebAssembly，与前端资源一起嵌入网关。部署时无需运行原版 rustgw、Python 或 Node 服务。
 
-[下载各平台运行包](https://github.com/EthanBird/pulse_gateway/releases/latest) · [安装和服务器部署](deploy/README.md) · [原版兼容性与性能测试](docs/verification.md)
+[下载各平台运行包](https://github.com/EthanBird/pulse_gateway/releases/latest) · [安装和服务器部署](deploy/README.md) · [兼容性测试](docs/verification.md) · [Windows 与 Linux 压测](docs/performance.md)
 
 ![Pulse 管理台，显示本地演示数据](docs/dashboard.png)
 
@@ -68,7 +68,7 @@ curl http://127.0.0.1:8126/v1/chat/completions \
 
 | 入口 | 行为 |
 | --- | --- |
-| `/p/<name>/…`、`/providers/<name>/…` | 固定上游。已知长度的请求体直接流式上传，路径保留查询参数，普通推理请求体不做模型改写 |
+| `/p/<name>/…`、`/providers/<name>/…` | 固定上游。已完整预读的短 POST 可直接转发，其余已知长度请求体流式上传，路径保留查询参数，普通推理请求体不做模型改写 |
 | `/v1/chat/completions` 及 `/v1/*` | 别名、provider/model、模型名前缀、默认上游。仅改名时替换 JSON 的 model 值。支持上游代理、HTTP/1.1、静态头和会话头 |
 | `/v1/models` | 静态清单、别名、发布清单、实时目录与过滤。精选模式按需设置 models_include_upstream |
 | `/v1/responses` | 普通 HTTP、直接升级 WebSocket，或配置 ws_http_bridge 与 ws_base_url 后复用上游 WS。验证历史前缀，安全时发送 previous_response_id 与新增输入 |
@@ -80,9 +80,17 @@ curl http://127.0.0.1:8126/v1/chat/completions \
 
 当前版本覆盖主链路。尚未移植原版全部功能，尤其是自动模型分级及冷却、跨时段的别名会话记忆、统计快照及价格结算、DNS 回退、模型目录缓存、部分指纹工具规则和复杂多选工具调用的 SSE 折叠。高级配置迁移前请逐项核对，未知字段可能被忽略。Blood 本身仍处于 pre-alpha。
 
+## 性能与复测
+
+Pulse 在载入配置时建立上游索引。推理路径借用 Blood 快照中的值，HTTP 别名替换只定位顶层 `model`，将前后原始字节和新值分段送给 libcurl。上游返回 SSE 时才检查是否需要折叠事件。统计开启时记录数值，管理台查询时再格式化 JSON。
+
+- [端到端压测](docs/performance.md) 在同一台机器上比较发行包，记录每请求 CPU、实际收到响应的客户端数和尾延迟。
+- [核心微基准](tests/corebench/) 用同一组编译选项比较 Blood 源码，单独测量路由、鉴权分支、改写和统计开销。Linux 可额外[训练 PGO 构建](tests/corebench/README.md#可选的-linux-pgo-构建)，训练数据不进入通用发行包。
+- [复测工具](tests/bench/) 允许指定 `--threads`、并发数、统计开关、预热和采样时间，只使用回环地址及临时配置。
+
 ## 跨平台构建
 
-共同依赖为 Blood 0.0.28、Clang 16+、wasm-ld、CMake 3.20+、C++17、Python 3.12+、OpenSSL 开发包和支持 ws/wss 的 libcurl 8.13+。用 `curl -V` 确认协议。首次构建从官方 codeload 获取 CivetWeb 1.16 并校验 SHA-256。离线构建可预先将对应归档放在 `build/server.tar.gz`。编译选项默认 `BLOOD_CPU=generic`。
+共同依赖为 Blood 0.0.28、Clang 16+、wasm-ld、CMake 3.20+、C++17、Python 3.12+、OpenSSL 开发包和支持 ws/wss 的 libcurl 8.13+。用 `curl -V` 确认协议。首次构建从官方 codeload 获取 CivetWeb 1.16 并校验 SHA-256。[构建脚本](tools/civet.py) 在副本中接入[连接调度逻辑](native/keepalive.inc)，若上游源码与预期不符则中止。离线构建可预先将对应归档放在 `build/server.tar.gz`。发行版核心默认使用 `BLOOD_CPU=generic`、`--opt 3` 和 `--lto full`。只在本机使用时可设置 `BLOOD_CPU=native` 复测，编译结果可能依赖当前 CPU 指令集。
 
 | 目标 | 路径与验证情况 |
 | --- | --- |
@@ -113,7 +121,7 @@ Windows 运行时请保留同目录的 gateway.dll 和依赖 DLL。仓库内提�
 ## 代码位置
 
 - [src](src/) 包含鉴权、路由、配置、热更新策略、统计提取、协议转换及 Web 管理 API。Blood 的 JSON Cursor 用于字段定位，std.hot 保存线程私有的配置快照。
-- [native](native/) 通过 Blood 的 C ABI 对接 C++17、CivetWeb、libcurl 和 OpenSSL，管理连接、文件替换、线程、WebSocket 池与内存计数器。每个活动下游连接占用一个工作线程，长连接较多时应按压测结果设置 `--threads`。
+- [native](native/) 通过 Blood 的 C ABI 对接 C++17、CivetWeb、libcurl 和 OpenSSL，管理连接、文件替换、线程、WebSocket 池与内存计数器。HTTP/1.1 长连接可在请求之间轮换工作线程。进行中的上游请求、SSE 和 WebSocket 仍占用工作线程。默认 `--threads 32`，请为同时进行的流式会话、常规请求和管理入口预留容量。
 - [graphics](graphics/) 用 Blood 编译 WebAssembly，计算实时曲线与时间桶。原生 HTML、CSS、JavaScript、字体和图标与 WASM 一起嵌入网关。界面每 3 秒读取状态，保留最近 24 小时的 15 秒汇总，模型分布取最近 256 条内的记录。拓扑显示最多五个上游，全部上游可在管理页操作。
 
 ## 许可
