@@ -1,0 +1,59 @@
+name: Stress multiplexed WebSockets and configuration reload
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Native build run ID from this branch
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pure-c'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux-x86_64}
+          - {runner: windows-2025, target: windows-x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify artifact provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_id }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          commit=$(gh api "$api" | jq -er --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" '
+            select(.head_repository.full_name==$repo and .head_branch==$branch and
+              .path==".github/workflows/portability.yml" and .event=="workflow_dispatch") | .head_sha' | tr -d '\r')
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+          git diff --exit-code "$commit" "$GITHUB_SHA" -- native graphics web VERSION build.py CMakeLists.txt tools/civet.py tools/unix-release.sh .github/workflows/portability.yml
+          gh api "$api/jobs" | jq -e --arg name "${{ matrix.target }}" 'any(.jobs[]; .name==$name and .conclusion=="success")'
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-${{ matrix.target }}
+          path: build
+          run-id: ${{ inputs.build_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test handshake, relay backpressure and configuration changes
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then chmod +x build/pulse; fi
+          python -m pip install -r tests/requirements.txt
+          python -u tests/stress.py
