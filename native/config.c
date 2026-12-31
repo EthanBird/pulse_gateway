@@ -123,9 +123,9 @@ static const char *normalize(Snapshot *s) {
     Json *c = s->cfg, *ps = get(c, "providers"), *p;
     if (!cJSON_IsObject(c))
         return "invalid config JSON";
-    if (opt(ps) && !cJSON_IsArray(ps))
-        return "providers must be an array";
-    if (!cJSON_GetArraySize(ps) && *field(c, "upstream")) {
+    /* An explicit empty array is an unconfigured gateway. Never reactivate
+     * a legacy endpoint when the last provider is removed. */
+    if (!opt(ps) && *field(c, "upstream")) {
         ps = cJSON_CreateArray();
         p = cJSON_CreateObject();
         set_str(p, "name", "default");
@@ -134,12 +134,15 @@ static const char *normalize(Snapshot *s) {
         cJSON_AddItemToArray(ps, p);
         put(c, "providers", ps);
     }
-    if (!cJSON_GetArraySize(ps) || cJSON_GetArraySize(ps) > 128)
-        return "expected 1 to 128 providers";
+    if (!cJSON_IsArray(ps) || cJSON_GetArraySize(ps) > 128)
+        return "expected a providers array with at most 128 entries";
     cJSON_ArrayForEach(p, ps) {
         const char *name = field(p, "name");
         if (!valid_name(name) || lookup_provider(s, name))
             return "invalid or duplicate provider name";
+        Json *auto_models = get(p, "auto_models");
+        if (auto_models && !cJSON_IsBool(auto_models))
+            return "auto_models must be a boolean";
         unsigned ix = hash_name(name);
         while (s->providers[ix])
             ix = (ix + 1) & 255;
@@ -226,7 +229,7 @@ static const char *normalize(Snapshot *s) {
         }
     }
     const char *def = fallback(field(c, "default_provider"), field(ps->child, "name"));
-    if (!lookup_provider(s, def))
+    if (*def && !lookup_provider(s, def))
         return "invalid default provider";
     set_str(c, "default_provider", def);
     Json *r;
@@ -382,6 +385,8 @@ const char *config_apply(Req *r, const char *raw, bool save) {
     s->original = parse(s->raw);
     s->cfg = clone_json(s->original);
     const char *err = normalize(s);
+    if (!*err)
+        index_models(s);
     arena_keep(&s->pages);
     if (*err) {
         destroy(s);

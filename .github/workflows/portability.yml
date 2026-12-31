@@ -121,11 +121,15 @@ jobs:
           python -m playwright install chromium
           python tests/desktop_login.py build/pulse_identity_fixture.exe
           python tests/ui.py
+          python tests/routing_ui.py
       - name: Verify gateway with mock HTTP and WebSocket backends
         run: python tests/integration.py
       - name: Check catalog, API key storage, provider discovery and native protocols
         run: |
           python tests/catalog.py
+          python tests/reasoning.py
+          python tests/demo_cleanup.py
+          python tests/model_discovery.py
           python tests/providers.py
       - name: Check keep-alive fairness and HTTP framing
         run: python tests/http_regression.py

@@ -1,6 +1,6 @@
 /* The console can edit a small subset of the raw configuration. Never write
  * the normalized snapshot back to disk: it contains resolved credentials. */
-#include "pulse.h"
+#include "core.h"
 
 static bool supplied(const Json *v) { return v && !cJSON_IsNull(v); }
 
@@ -21,8 +21,8 @@ static void copy_keys(Json *dst, const Json *src, const char *const keys[]) {
  * secret reference, custom header and proxy from the management response. */
 static Json *public_settings(Json *cfg) {
     static const char *const exposed[] = {
-        "name",     "models",       "session_header",  "disabled",   "template", "auth",
-        "protocol", "default_path", "models_upstream", "http1_only", NULL};
+        "name",     "models",       "session_header",  "disabled",   "template",    "auth",
+        "protocol", "default_path", "models_upstream", "http1_only", "auto_models", NULL};
     static const char *const clients[] = {"allow", "expires", NULL};
     static const char *const settings[] = {"model_aliases",  "model_routes", "default_provider",
                                            "models_publish", "reload_secs",  "port",
@@ -54,11 +54,73 @@ static Json *public_settings(Json *cfg) {
     return out;
 }
 
+/* Match the effective URLs and default in the validated snapshot, but only edit
+ * the raw document. This also handles providers using baseUrl or upstream. */
+static int remove_demo(Json *cfg, const Json *current, const char *name) {
+    Json *providers = get(cfg, "providers"), *p, *next;
+    int removed = 0;
+    bool remaining_demo = false;
+    cJSON_ArrayForEach(p, get(current, "providers")) {
+        if (!starts(field(p, "base_url"), "demo://"))
+            continue;
+        const char *id = field(p, "name");
+        if (name && !eq(name, id)) {
+            remaining_demo = true;
+            continue;
+        }
+        if (cJSON_IsArray(providers))
+            cJSON_DetachItemViaPointer(providers, provider(cfg, id));
+        else {
+            /* Legacy single upstream. Leave the console ready for a new provider. */
+            put(cfg, "upstream", NULL);
+            put(cfg, "upstream_api_key", NULL);
+            providers = cJSON_CreateArray();
+            put(cfg, "providers", providers);
+        }
+        removed++;
+    }
+    if (!removed)
+        return 0;
+    if (!remaining_demo)
+        put(cfg, "demo", NULL);
+
+    /* Every reference was valid before the edit. Resolve omitted alias targets
+     * against the old default, including both halves of a timed alias. */
+    const char *def = field(current, "default_provider");
+    Json *aliases = get(cfg, "model_aliases"), *routes = get(cfg, "model_routes");
+    for (p = at(aliases, 0); p; p = next) {
+        next = p->next;
+        bool timed = supplied(get(p, "peak"));
+        for (int j = 0; j <= (int)timed; j++) {
+            Json *target = timed ? get(p, j ? "off_peak" : "peak") : p;
+            if (!provider(cfg, fallback(field(target, "provider"), def))) {
+                cJSON_DetachItemViaPointer(aliases, p);
+                break;
+            }
+        }
+    }
+    for (p = at(routes, 0); p; p = next) {
+        next = p->next;
+        const char *lane = fallback(field(p, "lane"), fallback(field(p, "provider"), field(p, "to")));
+        if (!provider(cfg, lane))
+            cJSON_DetachItemViaPointer(routes, p);
+    }
+    if (!provider(cfg, def)) {
+        cJSON_ArrayForEach(p, providers) if (!flag(p, "disabled", false)) break;
+        Json *replacement = p ? p : providers->child;
+        if (replacement)
+            set_str(cfg, "default_provider", field(replacement, "name"));
+        else
+            put(cfg, "default_provider", NULL);
+    }
+    return removed;
+}
+
 static const char *update_provider(Json *cfg, Json *body, const char *action, const char *name,
                                    const char **staged) {
     static const char *const editable[] = {
-        "base_url", "models",       "session_header",  "api_key",    "template", "auth",
-        "protocol", "default_path", "models_upstream", "http1_only", NULL};
+        "base_url", "models",       "session_header",  "api_key",    "template",    "auth",
+        "protocol", "default_path", "models_upstream", "http1_only", "auto_models", NULL};
     Json *providers = get(cfg, "providers");
     if (!cJSON_IsArray(providers))
         return "Migrate legacy upstream to providers first";
@@ -81,10 +143,12 @@ static const char *update_provider(Json *cfg, Json *body, const char *action, co
             put(item, "disabled", cJSON_CreateBool(!flag(item, "disabled", false)));
         return NULL;
     }
-    Json *direct = get(body, "key_value");
+    Json *direct = get(body, "key_value"), *auto_models = get(body, "auto_models");
     const char *base = field(body, "base_url"), *value = str(direct);
     if (!*base)
         return "Missing base URL";
+    if (auto_models && !cJSON_IsBool(auto_models))
+        return "auto_models must be a boolean";
     if (supplied(direct) && !cJSON_IsString(direct))
         return "Invalid credential";
     if (*value) {
@@ -102,12 +166,14 @@ static const char *update_provider(Json *cfg, Json *body, const char *action, co
         Json *clean = cJSON_CreateObject();
         cJSON_AddStringToObject(clean, "name", name);
         if (item) {
-            Json *disabled = get(item, "disabled");
-            if (supplied(disabled))
-                cJSON_AddItemToObject(clean, "disabled", clone_json(disabled));
+            const char *const keep[] = {"disabled", "auto_models", NULL};
+            copy_keys(clean, item, keep);
             cJSON_ReplaceItemViaPointer(providers, item, clean);
-        } else
+        } else {
+            if (!providers->child)
+                set_str(cfg, "default_provider", name);
             cJSON_AddItemToArray(providers, clean);
+        }
         item = clean;
     }
     copy_keys(item, body, editable);
@@ -131,7 +197,13 @@ static void edit(Req *r, Json *body) {
     }
     const char *action = field(body, "action"), *name = trim(field(body, "name"));
     const char *secret = "", *staged = "";
-    if (eq(action, "provider") || eq(action, "remove") || eq(action, "toggle")) {
+    int removed = 0;
+    if (eq(action, "remove_demo")) {
+        removed = remove_demo(cfg, r->cfg, NULL);
+    } else if (eq(action, "remove") &&
+               starts(field(provider(r->cfg, field(body, "name")), "base_url"), "demo://")) {
+        removed = remove_demo(cfg, r->cfg, name);
+    } else if (eq(action, "provider") || eq(action, "remove") || eq(action, "toggle")) {
         const char *error = update_provider(cfg, body, action, name, &staged);
         if (error) {
             error_reply(r, 400, error);
@@ -207,7 +279,8 @@ static void edit(Req *r, Json *body) {
         error_reply(r, 400, "Unknown operation");
         return;
     }
-    const char *error = config_apply(r, cJSON_Print(cfg), true);
+    const char *raw = eq(action, "remove_demo") && !removed ? r->raw : cJSON_Print(cfg);
+    const char *error = config_apply(r, raw, true);
     if (*error) {
         if (*staged && !vault_delete(staged)) {
             error_reply(r, 409, "配置未保存，临时凭据未能删除，请检查私有目录权限。");
@@ -218,6 +291,8 @@ static void edit(Req *r, Json *body) {
     }
     Json *out = cJSON_CreateObject();
     cJSON_AddTrueToObject(out, "ok");
+    if (removed || eq(action, "remove_demo"))
+        cJSON_AddNumberToObject(out, "removed", removed);
     cJSON_AddStringToObject(out, "key", secret);
     if (r->cleanup_failed)
         cJSON_AddStringToObject(out, "warning",
@@ -253,10 +328,13 @@ static void test_provider(Req *r, const Json *body) {
         error_reply(r, 409, "请先启用上游");
         return;
     }
+    if (eq(r->path, "/admin/providers/sync") &&
+        (!flag(p, "auto_models", false) || starts(field(p, "base_url"), "demo://"))) {
+        error_reply(r, 409, "此上游未开启自动同步");
+        return;
+    }
     u64 start = micros();
-    Json *out = cJSON_CreateObject(), *models = cJSON_AddArrayToObject(out, "models");
     Json *source;
-    bool objects = false;
     if (subscription(p)) {
         prepare(r, p, true);
         int status = 502;
@@ -270,35 +348,19 @@ static void test_provider(Req *r, const Json *body) {
         source = get(p, "models");
     else {
         prepare(r, p, true);
-        r->url = url_for(p, fallback(field(p, "models_upstream"), "/v1/models"), "", false);
+        catalog_prepare(r, p);
         int status = http_send(r, "", 0, 1);
         r->extra = (Buf){0};
         if (status != 200) {
             error_reply(r, 502, fmt("获取模型失败，上游状态码 %d", status));
             return;
         }
-        source = get(parse_n(r->response.data, r->response.len), "data");
-        objects = true;
+        Json *result = parse_n(r->response.data, r->response.len);
+        source = cJSON_IsArray(result) ? result : get(result, "data");
+        if (!source)
+            source = get(result, "models");
     }
-    if (cJSON_IsArray(source)) {
-        Json *entry;
-        int count = 0;
-        cJSON_ArrayForEach(entry, source) {
-            const char *id = objects ? field(entry, "id") : str(entry);
-            if (!*id || (objects && strlen(id) > 256))
-                continue;
-            cJSON_AddItemToArray(models, cJSON_CreateString(id));
-            if (++count >= 4096)
-                break;
-        }
-    }
-    if (!models->child) {
-        error_reply(r, 502, "未获取到模型，请检查授权、模型路径或手动填写模型 ID");
-        return;
-    }
-    cJSON_AddTrueToObject(out, "ok");
-    cJSON_AddNumberToObject(out, "ms", (double)(micros() - start) / 1000.0);
-    json(r, 200, dump(out));
+    discovery_reply(r, p, source, start);
 }
 
 void admin(Req *r) {
@@ -318,11 +380,16 @@ void admin(Req *r) {
             detect_environment(r, parse_n(r->body, r->len));
             return;
         }
-        if (eq(r->path, "/admin/providers/test")) {
+        if (eq(r->path, "/admin/resolve")) {
+            resolve_model(r, parse_n(r->body, r->len));
+            return;
+        }
+        if (eq(r->path, "/admin/providers/test") || eq(r->path, "/admin/providers/sync")) {
             test_provider(r, parse_n(r->body, r->len));
             return;
         }
         if (eq(r->path, "/admin/probe")) {
+            r->probe_provider = header(r, "X-Pulse-Probe-Provider");
             r->path = "/v1/chat/completions";
             forward_request(r);
             return;

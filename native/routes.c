@@ -131,6 +131,63 @@ static bool peak(Json *cfg) {
     }
     return false;
 }
+/* Build once per immutable configuration. Discovery performs no network or
+ * allocation on an inference request. Explicit routes always take priority. */
+static size_t model_hash(const char *id) {
+    unsigned h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)id; *p; ++p)
+        h = (h ^ *p) * 16777619u;
+    return h;
+}
+
+static ModelEntry *find_model(Snapshot *s, const char *id) {
+    if (!s->model_index || !*id)
+        return NULL;
+    size_t i = model_hash(id) & s->model_mask;
+    while (s->model_index[i].id && !eq(id, s->model_index[i].id))
+        i = (i + 1) & s->model_mask;
+    return &s->model_index[i];
+}
+
+static bool allowed_model(const char *id, const char *filter) {
+    if (starts(filter, "ends_with:"))
+        return ends(id, filter + 10);
+    if (starts(filter, "contains:"))
+        return strstr(id, filter + 9) != NULL;
+    return true;
+}
+
+void index_models(Snapshot *s) {
+    Json *providers = get(s->cfg, "providers"), *p, *it;
+    size_t count = 0, cap = 4;
+    cJSON_ArrayForEach(p, providers) if (!flag(p, "disabled", false)) count +=
+        (size_t)cJSON_GetArraySize(get(p, "models"));
+    if (!count)
+        return;
+    while (cap < count * 2)
+        cap *= 2;
+    s->model_mask = cap - 1;
+    s->model_index = alloc_mem(cap * sizeof(ModelEntry));
+    memset(s->model_index, 0, cap * sizeof(ModelEntry));
+    Json *def = lookup_provider(s, field(s->cfg, "default_provider"));
+    cJSON_ArrayForEach(p, providers) {
+        if (flag(p, "disabled", false))
+            continue;
+        const char *filter = field(p, "models_filter");
+        cJSON_ArrayForEach(it, get(p, "models")) {
+            const char *id = str(it);
+            if (!*id || !allowed_model(id, filter))
+                continue;
+            ModelEntry *e = find_model(s, id);
+            if (!e->id || p == def)
+                e->owner = p;
+            else if (e->owner != p && e->owner != def)
+                e->owner = NULL;
+            e->id = id;
+        }
+    }
+}
+
 static Json *select_route(Req *r, const char *model) {
     const char *path = r->path;
     Json *cfg = r->cfg;
@@ -141,6 +198,8 @@ static Json *select_route(Req *r, const char *model) {
     }
     const char *name = field(cfg, "default_provider");
     r->model = model;
+    if (r->probe_provider && *r->probe_provider)
+        return lookup_provider(r->snap, r->probe_provider);
     Json *aliases = get(cfg, "model_aliases"), *a = get(aliases, model);
     if (a) {
         if (get(a, "peak"))
@@ -163,11 +222,43 @@ static Json *select_route(Req *r, const char *model) {
         Json *rule;
         cJSON_ArrayForEach(rule, get(cfg, "model_routes")) if (starts(model, field(rule, "match"))) {
             name = fallback(field(rule, "lane"), fallback(field(rule, "provider"), field(rule, "to")));
-            break;
+            return lookup_provider(r->snap, name);
+        }
+        ModelEntry *entry = find_model(r->snap, model);
+        if (entry && entry->id) {
+            if (!entry->owner)
+                r->status = 409;
+            return entry->owner;
         }
     }
     return lookup_provider(r->snap, name);
 }
+static void no_route(Req *r) {
+    if (r->status == 409)
+        error_reply(r, 409, "模型存在于多个上游，请使用 上游名/模型ID 或配置别名");
+    else
+        error_reply(r, 404, "Unknown provider or unpublished model");
+}
+
+void resolve_model(Req *r, const Json *body) {
+    const char *id = field(body, "model");
+    if (!*id || strlen(id) > 1024) {
+        error_reply(r, 400, "请填写模型 ID");
+        return;
+    }
+    r->probe_provider = field(body, "provider");
+    Json *p = select_route(r, id);
+    if (!p) {
+        no_route(r);
+        return;
+    }
+    if (flag(p, "disabled", false)) {
+        error_reply(r, 409, "上游已禁用");
+        return;
+    }
+    json(r, 200, fmt("{\"provider\":%s,\"model\":%s}", quote(field(p, "name")), quote(r->model)));
+}
+
 const char *url_for(Json *p, const char *path, const char *model, bool ws) {
     const char *url = field(p, "base_url"), *dest = path;
     if (ws) {
@@ -276,6 +367,24 @@ static const char *session(Req *r, const char *sh) {
     return fmt("ses_%.26s",
                sha(fmt("%s:%s:%s", r->client, r->name, fallback(seed, r->in->remote_addr))));
 }
+static bool opencode_go(Json *p) {
+    const char *base = field(p, "base_url");
+    return eq(base, "https://opencode.ai/inference/go/openai/v1") ||
+           eq(base, "https://opencode.ai/zen/go/v1");
+}
+
+void catalog_prepare(Req *r, Json *p) {
+    const char *path = fallback(field(p, "models_upstream"), "/v1/models");
+    if (opencode_go(p) && (eq(path, "/models") || eq(path, "/v1/models"))) {
+        /* Go publishes capabilities on a public endpoint. Never copy a
+         * subscription key or inbound browser headers to that endpoint. */
+        clear_headers(r);
+        r->url = "https://opencode.ai/inference/go/v1/models";
+        set_header(r, "User-Agent", "Pulse-Gateway/0.3.1");
+    } else
+        r->url = url_for(p, path, "", false);
+}
+
 void prepare(Req *r, Json *p, bool protect) {
     Json *fp = get(p, "fp"), *h;
     r->p = p;
@@ -311,6 +420,8 @@ void prepare(Req *r, Json *p, bool protect) {
         set_header(r, str(h), header(r, h->string));
     if (eq(field(p, "protocol"), "anthropic"))
         set_header(r, "anthropic-version", "2023-06-01");
+    if (opencode_go(p))
+        set_header(r, "User-Agent", "Pulse-Gateway/0.3.1");
     Json *levels[] = {fp, p};
     for (int j = 0; j < 2; j++)
         cJSON_ArrayForEach(h, get(levels[j], "static_headers")) if (h->string)
@@ -336,9 +447,7 @@ typedef struct Catalog {
 static void catalog_item(Catalog *cat, const char *id, const char *owner, const char *filter) {
     if (!*id || cat->count >= 16384 || cat->rows.len > 16 * 1024 * 1024)
         return;
-    if (starts(filter, "ends_with:") && !ends(id, filter + 10))
-        return;
-    if (starts(filter, "contains:") && !strstr(id, filter + 9))
+    if (!allowed_model(id, filter))
         return;
     unsigned ix = 0;
     for (const unsigned char *s = (const unsigned char *)id; *s; s++)
@@ -377,7 +486,7 @@ static void catalog(Req *r) {
             else if (!cJSON_GetArraySize(items) && !starts(field(p, "base_url"), "demo://")) {
                 Req probe = *r;
                 prepare(&probe, p, r->snap->count > 0);
-                probe.url = url_for(p, fallback(field(p, "models_upstream"), "/v1/models"), "", false);
+                catalog_prepare(&probe, p);
                 if (http_send(&probe, "", 0, 1) == 200)
                     items = get(parse_n(probe.response.data, probe.response.len), "data");
                 cJSON_ArrayForEach(it, items) catalog_item(&cat, field(it, "id"), name, filter);
@@ -415,7 +524,13 @@ void forward_request(Req *r) {
     const char *original = span_string(slot);
     Json *p = select_route(r, original);
     if (!p) {
-        error_reply(r, 404, "Unknown provider or unpublished model");
+        if (!r->scoped && !*field(r->cfg, "default_provider")) {
+            if (eq(r->path, "/v1/models") || eq(r->path, "/models"))
+                json(r, 200, "{\"object\":\"list\",\"data\":[]}");
+            else
+                error_reply(r, 503, "No upstream configured");
+        } else
+            no_route(r);
         return;
     }
     r->p = p;

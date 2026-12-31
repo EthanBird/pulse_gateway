@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(pulse VERSION 0.3.0 LANGUAGES C)
+project(pulse VERSION 0.3.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 find_package(CURL 8.13 REQUIRED)
@@ -11,7 +11,7 @@ add_library(net STATIC ${CIVET}/src/pulse_civet.c ${OUT}/cdeps/cJSON.c ${OUT}/cd
 target_include_directories(net PUBLIC ${CIVET}/include ${OUT}/cdeps)
 target_compile_definitions(net PRIVATE NO_SSL NO_CGI NO_FILES NO_CACHING USE_IPV6 CJSON_NESTING_LIMIT=96)
 set(SRC native/common.c native/server.c native/config.c native/routes.c native/http.c native/stats.c
-        native/identity.c native/admin.c native/ws.c native/adapters.c)
+        native/identity.c native/admin.c native/discovery.c native/ws.c native/adapters.c)
 add_executable(pulse ${SRC})
 add_executable(pulse_identity_fixture EXCLUDE_FROM_ALL ${SRC})
 target_compile_definitions(pulse_identity_fixture PRIVATE PULSE_TEST_IDENTITY)

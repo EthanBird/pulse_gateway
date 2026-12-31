@@ -111,7 +111,8 @@ typedef struct Req {
     Json *cfg, *p; /* normalized config, selected provider */
     const char *raw, *path, *method, *client, *body, *url, *name, *model, *sid, *project, *proxy,
         *bypass;
-    char *owned_body; /* large and chunked uploads, released at the request boundary */
+    const char *probe_provider; /* set only by authenticated admin probes */
+    char *owned_body;           /* large and chunked uploads, released at the request boundary */
     size_t len;
     u64 start, revision, ttft;
     bool sent, chunked, stats, http1, scoped, cleanup_failed, upgrade, sse, event_finished,
@@ -158,6 +159,7 @@ void oauth_tick(bool shutdown);
 const char *oauth_status(const char *auth, const char *name);
 Json *oauth_models(const char *auth, const char *name);
 bool oauth_prepare(Req *r);
+Json *catalog_description(const Json *entry, const char *id);
 Json *oauth_probe(Req *r, int *status);
 const char *vault_add(const char *name, const char *url, const char *value);
 const char *vault_get(const char *id, const char *name, const char *url);

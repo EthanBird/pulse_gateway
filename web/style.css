@@ -795,8 +795,12 @@ td img,
 .pad .row + .row {
   margin-top: 12px;
 }
-.providers {
-  grid-template-columns: repeat(2, 1fr);
+main:has(> .providers) {
+  max-width: none;
+}
+.grid.providers {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(320px, 10.5vw, 400px)), 1fr));
+  gap: 14px;
 }
 .providers .provider-icon {
   width: 30px;
@@ -804,7 +808,7 @@ td img,
 }
 .providers h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 15px;
 }
 .addr {
   font: 12px Mono;
@@ -1111,8 +1115,7 @@ dialog .err,
     grid-template-columns: 1fr 1fr;
   }
   .two,
-  .play,
-  .providers {
+  .play {
     grid-template-columns: 1fr;
   }
   .spark {

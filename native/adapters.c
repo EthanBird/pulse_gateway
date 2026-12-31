@@ -402,6 +402,8 @@ static Json *adapter_request(Wire wire, bool native, const Json *req, const char
         cJSON_AddItemReferenceToObject(controls, google ? "stopSequences" : "stop_sequences", stop);
     u64 cap = num(req, "max_completion_tokens", num(req, "max_tokens", 0));
     if (google) {
+        if (cJSON_IsObject(get(req, "thinking_config")))
+            borrow(controls, "thinkingConfig", req, "thinking_config");
         cJSON_AddStringToObject(out, "project", fallback(project, ""));
         cJSON_AddItemToObject(options, "contents", history);
         if (*prompt)
@@ -412,6 +414,10 @@ static Json *adapter_request(Wire wire, bool native, const Json *req, const char
         if (eq(field(format, "type"), "json_object"))
             cJSON_AddStringToObject(controls, "responseMimeType", "application/json");
     } else {
+        if (cJSON_IsObject(get(req, "thinking")))
+            borrow(out, "thinking", req, "thinking");
+        if (cJSON_IsObject(get(req, "output_config")))
+            borrow(out, "output_config", req, "output_config");
         cJSON_AddNumberToObject(out, "max_tokens", cap ? (double)cap : 4096);
         cJSON_AddBoolToObject(out, "stream", flag(req, "stream", false));
         if (*prompt)

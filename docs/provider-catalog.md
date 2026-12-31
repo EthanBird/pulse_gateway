@@ -14,7 +14,7 @@
 | Google AI Studio API 密钥 | `gemini-api` | 使用 Google 的 OpenAI 兼容路径 `/v1beta/openai`。 |
 | Anthropic API 密钥 | `anthropic-api` | 使用 `x-api-key`。可发送原生 `/v1/messages` 或兼容聊天请求。 |
 | Azure OpenAI API 密钥 | `azure` | 地址填 `https://<resource>.openai.azure.com/openai/v1`，认证选择 `api-key`，模型名填部署名。 |
-| OpenCode Zen 或 Go 密钥 | `opencode`、`opencode-go` | 两个入口路径不同。保留模板的 `x-opencode-session` 会话头。 |
+| OpenCode Zen 或 Go 密钥 | `opencode`、`opencode-go` | 两个入口路径不同。保留模板的 `x-opencode-session` 会话头。新 Go 模板使用 `https://opencode.ai/inference/go/openai/v1`。Pulse 读取[官方公开目录](https://opencode.ai/inference/go/v1/models)时不带密钥，目录可见性不代表账号权限。 |
 | Kimi、智谱、阿里云编程套餐 | `kimi`、`zai`、`alibaba-coding-plan` | 分别使用对应的编程套餐入口。请确认服务商允许当前客户端和网关用法。 |
 | Moonshot、MiniMax | `moonshotai`、`minimax`、`minimax-cn` | Moonshot 使用国际站通用接口。MiniMax 需手动选择国际站或中国站，网关不会尝试把密钥发送到其他域名。 |
 | Meta 按量 API | `meta-muse` | 搜索 `muse`，使用 Meta Model API 密钥。设备订阅另见桥接表。 |
@@ -79,7 +79,7 @@ OAuth 令牌在同名账号的请求间复用。服务商提供刷新令牌时�
 
 ## 覆盖范围与校验
 
-[jcode 登录目录](https://github.com/1jehuang/jcode/blob/8c262f13079dc917da3200840b76494e670abe79/crates/jcode-provider-metadata/src/catalog.rs) 的 57 项中有 55 个模型入口，Pulse 收录这些入口和其 86 个登录别名。另两项 `auto-import`（`import`、`reuse`、`autoimport`）用于导入凭据，`google`（`gmail`）用于邮箱，均无模型推理服务。jcode 的 `openai` 登录 ID 在 Pulse 保留为 `openai-codex` 的别名。45 个 OpenAI 兼容配置中，44 个保留原始接口地址，Muse 设备订阅采用桥接。
+[jcode 登录目录](https://github.com/1jehuang/jcode/blob/8c262f13079dc917da3200840b76494e670abe79/crates/jcode-provider-metadata/src/catalog.rs) 的 57 项中有 55 个模型入口，Pulse 收录这些入口和其 86 个登录别名。另两项 `auto-import`（`import`、`reuse`、`autoimport`）用于导入凭据，`google`（`gmail`）用于邮箱，均无模型推理服务。jcode 的 `openai` 登录 ID 在 Pulse 保留为 `openai-codex` 的别名。45 个 OpenAI 兼容配置中，43 个保留原始接口地址，OpenCode Go 使用当前官方地址，Muse 设备订阅采用桥接。
 
 Pulse 单列了三个变体。MiniMax 中国站和 Azure Entra ID 从原配置分拆。另增的 `agy` 使用 [Cloud Code 接口](https://github.com/1jehuang/jcode/blob/8c262f13079dc917da3200840b76494e670abe79/crates/jcode-provider-antigravity/src/lib.rs)。原 jcode 的 [Antigravity 运行方式](https://github.com/1jehuang/jcode/blob/8c262f13079dc917da3200840b76494e670abe79/OAUTH.md#antigravity-official-agent-via-acp) 仍对应 `antigravity` 外部桥接。
 

@@ -42,7 +42,9 @@ const logo = (name, provider) => {
   const isOpenCode =
     openCode(provider?.template) ||
     openCode(label) ||
-    /^https:\/\/opencode\.ai\/zen(?:\/go)?(?:\/v1)?\/?$/i.test(provider?.base_url || '')
+    /^https:\/\/opencode\.ai\/(?:zen(?:\/go)?|inference\/go\/openai)(?:\/v1)?\/?$/i.test(
+      provider?.base_url || '',
+    )
   const key = isOpenCode
     ? 'opencode'
     : {
@@ -94,12 +96,12 @@ function toast(s) {
 }
 // Only read-only queries can be replayed after a broken connection. In
 // particular, never duplicate a login, credential update or inference call.
-const queries = new Set(['state', 'providers/detect', 'providers/test', 'oauth/status'])
-async function api(path, body) {
+const queries = new Set(['state', 'providers/detect', 'providers/test', 'resolve', 'oauth/status'])
+async function api(path, body, headers = {}) {
   const query = queries.has(path)
   const options = {
     method: body ? 'POST' : 'GET',
-    headers: { 'X-Pulse-UI': '1', 'X-Pulse-Admin': token, 'Content-Type': 'application/json' },
+    headers: { ...headers, 'X-Pulse-UI': '1', 'X-Pulse-Admin': token, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : null,
     cache: 'no-store',
     redirect: 'error',
@@ -126,7 +128,7 @@ async function api(path, body) {
       }
     }
     if (!r.ok) {
-      if (r.status === 401) login()
+      if (r.status === 401 && path !== 'probe') login()
       const message = j?.error?.message || 'Pulse 管理接口返回 HTTP ' + r.status
       throw Object.assign(new Error(message), { status: r.status, code: j?.error?.code })
     }
@@ -205,7 +207,7 @@ function shell() {
     I('radio') +
     '网关实例<span class="dot end"></span></div><div class="mono">localhost:' +
     (cfg.port || 8126) +
-    '</div></div><div class="version"><strong>Pulse v0.3.0</strong><span class="end">C11</span>' +
+    '</div></div><div class="version"><strong>Pulse v0.3.1</strong><span class="end">C11</span>' +
     I('zap', 'tiny') +
     '</div></div>'
   $('#bar').innerHTML =
@@ -694,8 +696,10 @@ function rule(r = {}) {
   )
 }
 function routes() {
+  if (!providers().length) return routeUI.empty()
   return (
-    '<div class="grid"><section class="card pad"><h2>模型别名</h2><div class="table"><table><thead><tr><th>客户端名称</th><th>实际模型</th><th>上游</th><th></th></tr></thead><tbody>' +
+    routeUI.library() +
+    '<div class="grid routing-rules"><section class="card pad"><h2>模型别名</h2><div class="table"><table><thead><tr><th>客户端名称</th><th>实际模型</th><th>上游</th><th></th></tr></thead><tbody>' +
     Object.entries(cfg.model_aliases || {})
       .map(
         ([k, x]) =>
@@ -711,7 +715,7 @@ function routes() {
           '</td></tr>',
       )
       .join('') +
-    '</tbody></table></div></section><section class="card pad"><h2>前缀路由</h2><p>按列表顺序匹配模型名称。未命中规则时使用 ' +
+    '</tbody></table></div></section><section class="card pad"><h2>前缀路由</h2><p>按顺序匹配前缀，再按模型 ID 查找上游。未知模型使用 ' +
     esc(cfg.default_provider) +
     '。</p><hr><form id="rules" class="form"><div class="grid" id="ruleset">' +
     (cfg.model_routes || []).map(rule).join('') +
@@ -744,18 +748,6 @@ function keys() {
     '</tbody></table></div></section>'
   )
 }
-function play() {
-  const ids = [...Object.keys(cfg.model_aliases || {}), ...cfg.providers.flatMap((p) => p.models || [])]
-  return (
-    '<div class="grid play"><section class="card pad"><h2>构造请求</h2><form class="form" id="probe"><label>模型 ID<input list="models" name="model" value="' +
-    esc(ids[0]) +
-    '" required><datalist id="models">' +
-    opts(ids) +
-    '</datalist></label><label>用户消息<textarea name="text" required rows="7">你好，请简短介绍自己。</textarea></label><small>使用管理员身份经网关路由。真实上游可能产生费用。</small><button type="submit" class="btn primary">' +
-    I('send') +
-    '发送请求</button></form></section><section class="card pad"><h2>响应 <small class="mono" id="elapsed"></small></h2><pre id="result">等待请求…</pre></section></div>'
-  )
-}
 function settings() {
   return (
     '<div class="grid"><section class="card pad"><h2>网关运行信息</h2><div class="detail"><b>监听端口</b><span>' +
@@ -779,6 +771,7 @@ function settings() {
   )
 }
 function render() {
+  routeUI.dispose()
   cancelAnimationFrame(raf)
   compute()
   let extra = '',
@@ -820,7 +813,8 @@ function render() {
     extra = '<span class="end"></span>' + btn('edit', '添加上游', 'plus', 'btn primary')
     s = providerUI.list()
   } else if (active === 'routes') {
-    extra = '<span class="end"></span>' + btn('alias', '添加别名', 'plus', 'btn primary')
+    if (providers().length)
+      extra = '<span class="end"></span>' + btn('alias', '添加别名', 'plus', 'btn primary')
     s = routes()
   } else if (active === 'keys') {
     extra = '<span class="end"></span>' + btn('issue', '创建密钥', 'plus', 'btn primary')
@@ -834,7 +828,7 @@ function render() {
       '</select>' +
       tool('export', '导出 JSON', 'download')
     s = '<section class="card" id="logs">' + logTable() + '</section>'
-  } else if (active === 'play') s = play()
+  } else if (active === 'play') s = routeUI.play()
   else s = settings()
   $('#page').innerHTML =
     '<div class="title"><h1>' +
@@ -872,29 +866,8 @@ function render() {
         })),
       }).catch((e) => toast(e.message))
     }
-  if ($('#probe'))
-    $('#probe').onsubmit = async (e) => {
-      e.preventDefault()
-      const f = e.target,
-        b = f.querySelector('button'),
-        t = performance.now()
-      b.disabled = true
-      $('#result').innerText = '请求中…'
-      try {
-        let result = await api('probe', {
-          model: f.model.value,
-          messages: [{ role: 'user', content: f.text.value }],
-          stream: false,
-        })
-        $('#result').textContent = JSON.stringify(result, null, 2)
-        $('#elapsed').innerText = (performance.now() - t).toFixed(1) + ' ms'
-        await refresh(false)
-      } catch (e) {
-        if ($('#result')) $('#result').textContent = e.message
-      } finally {
-        b.disabled = false
-      }
-    }
+  if ($('#probe')) routeUI.bindPlay()
+  if ($('#library')) routeUI.bindLibrary()
 }
 
 async function refresh(force = false) {
@@ -1036,24 +1009,18 @@ async function action(act, el) {
   if (k === 'connect') providerUI.open(p, '', true)
   if (k === 'default' || k === 'toggle') await edit({ action: k, name: p.name })
   if (k === 'remove')
-    confirmEdit('删除上游 ' + p.name + '？请先移除关联规则和别名。', { action: k, name: p.name })
-  if (k === 'alias') {
-    let a = cfg.model_aliases?.[v]
-    openDialog(
-      '模型别名',
-      form(
-        input('对外名称', 'name', v, 'fast', 'required ' + (v ? 'readonly' : '')) +
-          '<label>目标上游<select name="provider">' +
-          opts(providers(), a?.provider) +
-          '</select></label>' +
-          input('实际上游模型', 'model', a?.model, 'gpt-4o', 'required') +
-          (a?.peak ? '<small>保存将覆盖现有分时策略。</small>' : ''),
-      ),
-      (b) => edit({ ...b, action: 'alias' }),
+    confirmEdit(
+      p.base_url.startsWith('demo://')
+        ? '删除 Demo 上游 ' + p.name + ' 和关联的规则、别名？'
+        : '删除上游 ' + p.name + '？请先移除关联规则和别名。',
+      { action: k, name: p.name },
     )
-  }
+  if (k === 'alias') routeUI.alias(v)
   if (k === 'unalias') confirmEdit('移除别名 ' + v + '？', { action: k, name: v })
-  if (k === 'newrule') $('#ruleset').insertAdjacentHTML('beforeend', rule())
+  if (k === 'newrule') {
+    $('#ruleset').insertAdjacentHTML('beforeend', rule())
+    routeUI.suggest()
+  }
   if (k === 'delrule') el.closest('.rule').remove()
   if (k === 'issue')
     openDialog(

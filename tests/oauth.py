@@ -49,7 +49,9 @@ def codex_catalog(shape):
                {"slug": "fixture-internal", "visibility": "none"}]
     if shape != "internal":
         entries += [{"slug": VISIBLE[0], "id": "backend-row-id", "visibility": "list",
-                     "supported_in_api": False},
+                     "supported_in_api": False, "supported_reasoning_levels": [
+                         {"effort": "low", "description": "fixture-private-error"},
+                         {"effort": "xhigh"}], "default_reasoning_level": "low"},
                     {"id": VISIBLE[1]}, {"model": VISIBLE[2]}, {"slug": VISIBLE[0]}]
     if shape in ("nested", "data", "array"):
         entries.extend({"slug": slug, "visibility": "list"} for slug in EXTRA)
@@ -314,6 +316,10 @@ async def exercise(http, base, config, identity, busy):
             assert probe["ok"] and MODELS[auth] in probe["models"] and probe["ms"] >= 0, probe
             if auth == "openai":
                 check_models(probe["models"], CATALOG)
+                assert probe["details"][0] == {
+                    "id": VISIBLE[0], "type": "chat", "reasoning": {
+                        "supported": True, "effort": ["low", "xhigh"],
+                        "default": {"type": "effort", "value": "low"}}}
         directory = json.loads(await request("/p/" + name + "/v1/models", CLIENT))
         assert MODELS[auth] in {item["id"] for item in directory["data"]}
         state = await admin("state")

@@ -342,17 +342,15 @@ window.PULSE_CATALOG = [
     "label": "OpenCode Go",
     "group": "编程套餐",
     "description": "使用 Go 套餐入口和对应密钥，保留独立会话标识。",
-    "base_url": "https://opencode.ai/zen/go/v1",
-    "models": [
-      "kimi-k2.5"
-    ],
+    "base_url": "https://opencode.ai/inference/go/openai/v1",
+    "models": [],
     "env": "PULSE_UP_OPENCODE_GO",
     "auth": "bearer",
     "protocol": "openai",
     "aliases": [
       "opencodego"
     ],
-    "docs": "https://opencode.ai/docs/go/",
+    "docs": "https://opencode.ai/docs/console/go/",
     "default_path": "/chat/completions",
     "models_upstream": "/models",
     "session_header": "x-opencode-session"

@@ -2,7 +2,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 /* OAuth and API key storage for the service account. Only opaque references
- * and public model names may leave this module. All JSON trees belong to the
+ * and public model descriptors may leave this module. All JSON trees belong to the
  * caller's arena. Cross-request state uses independent, owned byte strings. */
 #ifndef _WIN32
 #ifndef _POSIX_C_SOURCE
@@ -459,7 +459,7 @@ static void oauth_headers(Header *h, const char *auth, const char *access, const
                           bool catalog) {
     *h++ = (Header){"authorization", fmt("Bearer %s", access)};
     *h++ = (Header){"content-type", "application/json"};
-    *h++ = (Header){"user-agent", "Pulse-Gateway/0.3.0"};
+    *h++ = (Header){"user-agent", "Pulse-Gateway/0.3.1"};
     if (eq(auth, "openai")) {
         if (*account)
             *h++ = (Header){"chatgpt-account-id", account};
@@ -495,7 +495,7 @@ static Discovery discover(const char *auth, Json *record, Network net) {
 
 /* Preserve catalog order and prefer a user-facing slug over a backend ID.
  * The same filter runs on old vault data and live discovery. */
-static Json *model_ids(Json *v, const char *auth) {
+static Json *model_ids(Json *v, const char *auth, Json *descriptors) {
     Json *items = !get(v, "models") && get(v, "data") ? get(v, "data") : v;
     if (get(items, "models"))
         items = get(items, "models");
@@ -533,6 +533,8 @@ static Json *model_ids(Json *v, const char *auth) {
             continue;
         seen[slot] = id;
         cJSON_AddItemToArray(out, cJSON_CreateString(id));
+        if (descriptors)
+            cJSON_AddItemToArray(descriptors, catalog_description(item, id));
         if (++count == 4096)
             break;
     }
@@ -637,7 +639,7 @@ static Profile *lock_profile(const char *auth, const char *name) {
     if (!p->loaded) {
         Json *v = load_secret(p->id);
         if (get(v, "models"))
-            put(v, "models", model_ids(v, auth));
+            put(v, "models", model_ids(v, auth, NULL));
         cache_profile(p, v);
     }
     return p;
@@ -740,7 +742,8 @@ Json *oauth_probe(Req *r, int *status) {
         u64 generation = p->generation;
         unlock(&p->mu);
         Discovery d = discover(auth, row, net);
-        Json *ids = model_ids(d.value, auth);
+        Json *entries = cJSON_CreateArray();
+        Json *ids = model_ids(d.value, auth, entries);
         lock(&p->mu);
         if (generation != p->generation) {
             out = probe_error(status, 409, "profile_changed", "登录状态已更新，请重新获取模型。");
@@ -768,7 +771,7 @@ Json *oauth_probe(Req *r, int *status) {
         }
         *status = 200;
         out = cJSON_CreateObject();
-        put(out, "models", cJSON_DetachItemFromObjectCaseSensitive(row, "models"));
+        put(out, "models", entries);
         break;
     }
     unlock(&p->mu);
@@ -892,7 +895,7 @@ static Json *complete_login(const char *flow, const char *url, const char *liste
         error = "令牌交换失败，请检查应用凭据、回调地址和网络。";
     } else {
         Discovery d = discover(auth, record, net);
-        models = model_ids(d.value, auth);
+        models = model_ids(d.value, auth, NULL);
         if (eq(auth, "agy") && (!*field(record, "project") || !models->child)) {
             error = d.transport != CURLE_OK || d.status < 200 || d.status >= 300
                         ? field(get(discovery_error(NULL, d, false), "error"), "message")

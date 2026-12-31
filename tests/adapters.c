@@ -297,6 +297,22 @@ static void folding(void) {
 int main(void) {
     memory_init();
     history_and_images();
+    run("agy", CHAT,
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"thinking_config\":{\"thinkingLevel\":"
+        "\"HIGH\"}}",
+        google, NULL, 200);
+    Json *gen = get(get(mock.upstream, "request"), "generationConfig");
+    CHECK(eq(field(get(gen, "thinkingConfig"), "thinkingLevel"), "HIGH"));
+    run("anthropic", CHAT,
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"thinking\":{\"type\":\"adaptive\"},"
+        "\"output_config\":{\"effort\":\"high\"}}",
+        claude, NULL, 200);
+    CHECK(eq(field(get(mock.upstream, "thinking"), "type"), "adaptive"));
+    CHECK(eq(field(get(mock.upstream, "output_config"), "effort"), "high"));
+    run("codex", CHAT,
+        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"reasoning_effort\":\"xhigh\"}", codex,
+        NULL, 200);
+    CHECK(eq(field(get(mock.upstream, "reasoning"), "effort"), "xhigh"));
     responses();
     google_streams();
     anthropic_streams();

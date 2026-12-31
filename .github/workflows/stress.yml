@@ -57,24 +57,24 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then chmod +x build/pulse; fi
           python -m pip install -r tests/requirements.txt
           python -u tests/stress.py
-      - name: Verify a same-user vault upgrade from Pulse v0.2.1
+      - name: Verify a same-user vault upgrade from Pulse v0.3.0
         shell: bash
         env:
           PYTHONUTF8: '1'
         run: |
           set -euo pipefail
-          prefix="https://github.com/EthanBird/pulse_gateway/releases/download/v0.2.1"
+          prefix="https://github.com/EthanBird/pulse_gateway/releases/download/v0.3.0"
           cd build
           if [[ "$RUNNER_OS" == Windows ]]; then
-            name=pulse-v0.2.1-windows-x86_64
+            name=pulse-v0.3.0-windows-x86_64
             curl -fsSL --retry 3 "$prefix/$name.zip" -o previous.zip
-            echo 'fb34cc2bb3e0fcfcbdfcb6872a5d417d04a327f7c3ff1ed2d8f0ac0e78560857  previous.zip' | sha256sum -c -
+            echo 'fd1495e923c3929b1fd3364bcdfed6741ce3bb1e7a42d6fe75ea601b2ef20307  previous.zip' | sha256sum -c -
             python -m zipfile -e previous.zip .
             previous="$name/pulse.exe"
           else
-            name=pulse-v0.2.1-linux-x86_64
+            name=pulse-v0.3.0-linux-x86_64
             curl -fsSL --retry 3 "$prefix/$name.tar.gz" -o previous.tar.gz
-            echo 'fd88391f3a146ffe5231bff1f5064b0694cd3821fb23d6a5fd2ce490f45ebde3  previous.tar.gz' | sha256sum -c -
+            echo '698e304702064a045d606e5abfbf5946b49290bf53e5f55c0ec79c7907f8c005  previous.tar.gz' | sha256sum -c -
             tar -xzf previous.tar.gz "$name/pulse"
             previous="$name/pulse"
           fi

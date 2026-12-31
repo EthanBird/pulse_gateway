@@ -36,40 +36,77 @@ const providerUI = (() => {
     if (key) return logo(key)
     return `<span class="up-monogram" aria-hidden="true">${esc(t.label.slice(0, 1).toUpperCase())}</span>`
   }
+  const demo = (p) => p.base_url.startsWith('demo://')
+  const currentModels = (p) => usableModels(p.auth, window.pulseModels?.(p) || p.models)
+  const pinKey = 'pulse.pinnedProviders',
+    pins = new Set()
+  try {
+    const names = JSON.parse(localStorage.getItem(pinKey))
+    if (Array.isArray(names)) for (const name of unique(names)) pins.add(name)
+  } catch {
+    // Blocked or malformed browser storage should not prevent local pinning.
+  }
+  function orderCards() {
+    const cards = $$('.up-card')
+    const pinned = (card) => pins.has(cfg.providers[card.dataset.provider].name)
+    // Keep the configuration index for every action, including after unpinning.
+    cards.sort((a, b) => Number(pinned(b)) - Number(pinned(a)) || a.dataset.provider - b.dataset.provider)
+    $('.providers').append(...cards)
+  }
+  function setPinLabel(button, name) {
+    const pinned = pins.has(name)
+    button.title = pinned ? '取消置顶' : '置顶上游'
+    button.setAttribute('aria-label', button.title + ' ' + name)
+    button.setAttribute('aria-pressed', String(pinned))
+    button.textContent = pinned ? '★' : '☆'
+  }
+  function togglePin(button, name) {
+    if (!pins.delete(name)) pins.add(name)
+    try {
+      localStorage.setItem(pinKey, JSON.stringify(providers().filter((id) => pins.has(id))))
+    } catch {
+      toast('浏览器无法保存置顶设置，仅在当前页面生效。')
+    }
+    setPinLabel(button, name)
+    orderCards()
+    button.focus({ preventScroll: true })
+  }
   function credentials(p) {
-    if (p.base_url.startsWith('demo://')) return '本地演示'
+    if (demo(p)) return '本地演示'
     if (oauth(p)) return linked(p) ? '账号已连接' : p.oauth_status === 'expired' ? '授权已过期' : '未连接账号'
     if (p.auth === 'none') return '无需密钥'
     return p.has_key ? '已配置密钥' : '未配置密钥'
   }
   function providerCard(p, i) {
     const t = saved(p),
-      models = usableModels(p.auth, p.models),
-      isDefault = p.name === cfg.default_provider
-    const route = p.base_url.startsWith('demo://') ? 'Demo' : protocolTypes[p.protocol] || 'OpenAI 兼容'
+      isDefault = p.name === cfg.default_provider,
+      route = demo(p) ? 'Demo' : protocolTypes[p.protocol] || 'OpenAI 兼容'
     return `<section class="card up-card" data-provider="${i}">
-      <div class="row"><span class="up-icon">${icon(t, p)}</span>
-      <div class="up-id"><div class="row"><h2>${esc(p.name)}</h2>${isDefault ? '<span class="badge">默认</span>' : ''}</div>
-      <small>${esc(route)} · <span class="${oauth(p) ? (linked(p) ? 'positive' : 'up-attention') : ''}">${esc(credentials(p))}</span></small></div>
-      <span class="badge end ${p.disabled ? '' : 'live'}">${p.disabled ? '已停用' : '已启用'}</span></div>
-      <div class="addr">${esc(p.base_url)}</div>
-      <div class="chips">${
-        models
-          .slice(0, 4)
-          .map((x) => `<span class="badge">${esc(x)}</span>`)
-          .join('') ||
-        (oauth(p) ? '<small>获取模型或手动填写模型 ID</small>' : '<small>从上游获取模型目录</small>')
-      }
-      ${models.length > 4 ? `<button class="badge" data-act="edit:${i}">+${models.length - 4}</button>` : ''}</div>
+      <div class="up-summary"><span class="up-icon">${icon(t, p)}</span>
+      <div class="row up-id"><h2 title="${esc(p.name)}">${esc(p.name)}</h2>${isDefault ? '<span class="badge">默认</span>' : ''}</div>
+      <div class="up-state"><span class="badge ${p.disabled ? '' : 'live'}">${p.disabled ? '已停用' : '已启用'}</span>
+      <button type="button" class="tool up-pin"></button></div>
+      <small>${esc(route)} · <span class="${oauth(p) ? (linked(p) ? 'positive' : 'up-attention') : ''}">${esc(credentials(p))}</span>
+      ${oauth(p) && !linked(p) ? btn('connect:' + i, '登录', 'external-link', 'up-connect') : ''}</small></div>
+      <div class="addr" title="${esc(p.base_url)}">${esc(p.base_url)}</div>
+      <button type="button" class="chips" title="查看或编辑模型列表"></button>
       <div class="actions">
-      ${oauth(p) && !linked(p) ? btn('connect:' + i, '登录', 'external-link', 'btn up-connect') : ''}
+      ${btn('edit:' + i, '编辑', 'pencil')}
       ${isDefault ? '' : btn('default:' + i, '设为默认')}
       <span class="grow"></span>
+      <button type="button" class="tool up-debug" title="调试此上游" aria-label="调试 ${esc(p.name)}" ${p.disabled ? 'disabled' : ''}>${I('play')}</button>
       ${tool('toggle:' + i, p.disabled ? '启用' : '停用', 'power')}
-      ${tool('edit:' + i, '编辑', 'pencil')}
       ${tool('remove:' + i, '删除', 'trash-2')}</div></section>`
   }
+  let filterSelection
   function list() {
+    const demos = cfg.providers.filter(demo).length,
+      total = cfg.providers.length,
+      filter = $('#up-filter'),
+      query = total && filter ? filter.value : '',
+      status = total && $('#up-status')?.value
+    // A background sync can also cause a full render after the state poll.
+    filterSelection = total && filter === document.activeElement && [filter.selectionStart, filter.selectionEnd]
     const quick = (id, name, caption) => `<button class="up-fast ${id}" data-act="template:${id}">
       <span class="up-icon">${icon(find(id) || custom)}</span><span><b>${name}</b><small>${caption}</small></span>
       ${I('arrow-up-right')}</button>`
@@ -78,22 +115,104 @@ const providerUI = (() => {
       ${quick('agy', 'Google One · Agy', '授权 Google Antigravity 账号')}
       ${quick('browse', '浏览全部模板', '搜索 ' + (catalog.length - 1) + ' 个模板或自定义接入')}
     </div>
-    <div class="row up-controls"><h2>已配置上游</h2><span class="badge">${cfg.providers.length}</span>
-      <div class="up-search end">${I('search', 'tiny')}<input id="up-filter" type="search" placeholder="搜索上游或模型" aria-label="搜索上游或模型"></div></div>
+    <div class="row up-controls"><h2>已配置上游</h2><span id="up-count" class="badge" role="status">${total}</span>
+      <div class="up-filters end" ${total ? '' : 'hidden'}>
+        <div class="up-search">${I('search', 'tiny')}<input id="up-filter" type="search" value="${esc(query)}" placeholder="搜索上游、模型或地址" aria-label="搜索上游或模型"></div>
+        <select id="up-status" aria-label="上游状态"><option value="all">全部状态</option>
+          <option value="enabled" ${status === 'enabled' ? 'selected' : ''}>已启用</option>
+          <option value="disabled" ${status === 'disabled' ? 'selected' : ''}>已停用</option></select>
+      </div>
+      ${demos ? `<button id="up-remove-demo" class="btn">${I('trash-2', 'tiny')}清除 Demo · ${demos}</button>` : ''}</div>
     <div class="grid providers">${cfg.providers.map(providerCard).join('')}</div>
-    <p id="up-empty" class="muted" hidden>没有匹配的上游。可按名称、模型或地址搜索。</p>`
+    <p id="up-empty" class="muted" ${total ? 'hidden' : ''}>${total ? '没有匹配的上游，请调整状态筛选或搜索词。' : '暂无上游。请选择上方模板，或点击「添加上游」进行配置。'}</p>`
   }
+  function removeDemo() {
+    const count = cfg.providers.filter(demo).length
+    if (!count) return
+    openDialog(
+      '清除 Demo 上游？',
+      `<form class="form"><p class="note">将删除全部 ${count} 个地址以 <code>demo://</code> 开头的上游（含已停用项），以及关联的路由和别名。</p>
+      <p class="note">${count === cfg.providers.length ? '清除后将没有可用上游，请添加新上游后再发送请求。' : '保留其他上游。若默认上游被删除，网关会重新选择默认上游。'}</p>
+      <div class="row"><button type="button" class="btn end" data-act="close">取消</button>
+      <button type="submit" id="up-confirm-demo" class="btn danger">确认清除</button></div></form>`,
+      async () => {
+        const submit = $('#up-confirm-demo')
+        submit.textContent = '正在清除…'
+        let result
+        try {
+          result = await api('edit', { action: 'remove_demo' })
+        } catch (e) {
+          submit.textContent = '确认清除'
+          if (submit.isConnected && modal.open) throw e
+          return toast(e.message)
+        }
+        if (submit.isConnected) modal.close()
+        try {
+          await refresh(true)
+          toast(result.warning || `已清除 ${result.removed ?? count} 个 Demo 上游`)
+        } catch (e) {
+          toast('Demo 已清除，请刷新上游列表。' + e.message)
+        }
+      },
+    )
+  }
+  // Discovery may complete while a model is being edited. Only update the
+  // preview and search matches, leaving the active draft and focus intact.
+  function refreshModels() {
+    const filter = $('#up-filter')
+    if (!filter) return
+    const query = text(filter.value.trim()),
+      status = $('#up-status').value
+    let visible = 0
+    $$('.up-card').forEach((card) => {
+      const p = cfg.providers[card.dataset.provider]
+      if (status !== 'all' && status !== (p.disabled ? 'disabled' : 'enabled')) {
+        card.hidden = true
+        return
+      }
+      const models = currentModels(p),
+        matches = query ? models.filter((m) => text(m).includes(query)) : models
+      card.hidden = !matches.length && ![p.name, p.base_url].some((v) => text(v).includes(query))
+      if (card.hidden) return
+      ++visible
+      const sample = (matches.length ? matches : models).slice(0, 2)
+      card.querySelector('.chips').innerHTML = `<span class="up-total">${I('layers', 'tiny')}${models.length} 个模型</span>${
+        sample.map((m) => `<span class="badge" title="${esc(m)}">${esc(m)}</span>`).join('') ||
+        `<small>${p.auto_models ? '自动同步' : '编辑模型列表'}</small>`
+      }`
+    })
+    $('#up-count').textContent = query || status !== 'all' ? visible + ' / ' + cfg.providers.length : visible
+    $('#up-empty').hidden = visible > 0
+  }
+  document.addEventListener('pulse:models', refreshModels)
   function bind() {
-    $('#up-filter').oninput = (e) => {
-      const query = text(e.target.value.trim())
-      let visible = 0
-      $$('.up-card').forEach((card, i) => {
-        const p = cfg.providers[i]
-        card.hidden = ![p.name, p.base_url, ...(p.models || [])].some((v) => text(v).includes(query))
-        if (!card.hidden) ++visible
-      })
-      $('#up-empty').hidden = visible > 0
+    const filter = $('#up-filter')
+    filter.oninput = refreshModels
+    $('#up-status').onchange = refreshModels
+    if (filterSelection) {
+      filter.focus({ preventScroll: true })
+      filter.setSelectionRange(...filterSelection)
     }
+    if ($('#up-remove-demo')) $('#up-remove-demo').onclick = removeDemo
+    $$('.up-card').forEach((card) => {
+      setPinLabel(card.querySelector('.up-pin'), cfg.providers[card.dataset.provider].name)
+    })
+    if (pins.size) orderCards()
+    $('.providers').onclick = (e) => {
+      const el = e.target.closest('button')
+      if (!el || el.disabled || el.hasAttribute('data-act')) return
+      const p = cfg.providers[el.closest('.up-card').dataset.provider]
+      if (el.classList.contains('up-pin')) {
+        togglePin(el, p.name)
+        if (!e.detail) el.scrollIntoView({ block: 'nearest' })
+      } else if (el.classList.contains('up-debug') && !p.disabled) {
+        window.pulseDebug(p.name)
+      } else if (el.classList.contains('chips')) {
+        open(p)
+        $('#up-model-list').focus()
+      }
+    }
+    refreshModels()
   }
 
   const button = (id, label, svg = '', cls = 'btn') =>
@@ -186,7 +305,8 @@ const providerUI = (() => {
   function fields(t, p) {
     const current = p || t,
       isOAuth = oauth(t),
-      bridge = t.auth === 'bridge'
+      bridge = t.auth === 'bridge',
+      models = p ? currentModels(p) : isOAuth ? [] : usableModels(t.auth, t.models)
     // A bridge template describes an external service. Configure the HTTP
     // protocol spoken by that service, not its upstream subscription type.
     const modes = { openai: protocolTypes.openai, anthropic: protocolTypes.anthropic }
@@ -217,9 +337,11 @@ const providerUI = (() => {
       }
       <div class="up-models">
         <div class="row"><label for="up-model-list">模型列表</label><span class="end"></span>
-          ${p && !p.base_url.startsWith('demo://') ? button('test', '获取模型', 'refresh-cw', 'up-link') : ''}
+          ${p && !demo(p) ? button('test', '获取模型', 'refresh-cw', 'up-link') : ''}
           ${button('all', '全选', '', 'up-link') + button('reset', '清空', '', 'up-link')}</div>
-        <input id="up-model-list" name="models" value="${esc((isOAuth && !p ? [] : usableModels(t.auth, current.models)).join(', '))}" placeholder="模型 ID，用逗号分隔" autocomplete="off" spellcheck="false">
+        <div class="row up-sync"><label><input type="checkbox" name="auto_models" ${!p || p.auto_models ? 'checked' : ''}>自动同步模型</label>
+          <small>手动修改列表会关闭同步。</small></div>
+        <input id="up-model-list" name="models" value="${esc(models.join(', '))}" placeholder="模型 ID，用逗号分隔" autocomplete="off" spellcheck="false">
         <small id="up-model-info" role="status">${isOAuth ? '登录后可查看账号模型，也可手动填写模型 ID。' : '点选推荐模型或直接编辑，实际可用范围取决于上游。'}</small>
         <input id="up-model-filter" type="search" aria-label="筛选模型" placeholder="筛选模型 ID" hidden>
         <div id="up-model-options"></div>
@@ -362,9 +484,10 @@ const providerUI = (() => {
       checkTimer,
       version = 0
     const internalOnly = t.auth === 'openai' && p?.models?.length === 1 && p.models[0] === 'codex-auto-review'
-    let choices = isOAuth ? [] : unique([...(t.models || []), ...(t.hints || []), ...(p?.models || [])])
+    let choices = isOAuth ? [] : unique([...(t.models || []), ...(t.hints || []), ...csv(f.models.value)])
     let editedModels = false,
       cachedModels = [],
+      loginModels = [],
       requestId = 0
     const identity = () => ({ name: name.value, auth: t.auth })
     function validateName() {
@@ -379,6 +502,15 @@ const providerUI = (() => {
     function manualCredential() {
       editedCredential = true
       autoEnv = false
+    }
+    function manualModels() {
+      editedModels = true
+      f.auto_models.checked = false
+    }
+    function syncMode() {
+      const local = !isOAuth && f.base_url.value.trim().startsWith('demo://')
+      f.auto_models.disabled = local
+      form.querySelector('.up-sync').hidden = local
     }
     function suggestEnv() {
       if (!active || p || isOAuth || editedCredential || f.key_value.value || f.api_key.value || !t.env)
@@ -423,7 +555,8 @@ const providerUI = (() => {
         if (isOAuth) cachedModels = choices
         const title = source === 'cache' ? '账号缓存' : source === 'login' ? '授权返回' : '上游实时返回'
         message += title + ' · ' + choices.length + ' 个模型。'
-        if (!editedModels && !f.models.value.trim() && (!p || fresh)) {
+        const syncLogin = source === 'login' && f.auto_models.checked
+        if (!editedModels && (syncLogin || (!f.models.value.trim() && (!p || fresh)))) {
           f.models.value = choices.join(', ')
           message += '已填入草稿，请点击「保存并应用」使其生效。'
         } else if (internalOnly && !f.models.value.trim())
@@ -485,6 +618,7 @@ const providerUI = (() => {
       const connected = status === 'connected',
         pending = status === 'pending',
         loading = status === 'starting'
+      if (!connected) loginModels = []
       const badge = $('#up-oauth-state')
       badge.className =
         'end badge ' + (connected ? 'live' : pending || loading ? 'demo' : status === 'failed' ? 'fail' : '')
@@ -612,6 +746,7 @@ const providerUI = (() => {
         stop(a, false)
         oauthView('connected')
         showModels(r.models, 'login', r.message)
+        loginModels = choices
         if (p) refresh(true).catch((e) => error(e.message))
         f.callback_url.value = ''
         return true
@@ -799,6 +934,7 @@ const providerUI = (() => {
         auth: isOAuth ? t.auth : f.auth.value,
         protocol: isOAuth ? t.protocol : f.protocol.value,
         models: unique(csv(f.models.value)),
+        auto_models: !f.auto_models.disabled && f.auto_models.checked,
         http1_only: f.http1_only.checked,
       }
       if (t.auth === 'openai' && payload.models.includes('codex-auto-review')) {
@@ -831,9 +967,17 @@ const providerUI = (() => {
       save.disabled = true
       try {
         const updated = await api('edit', payload)
+        window.pulseInvalidate?.(payload.name)
         if (active) modal.close()
         await refresh(true)
         toast(updated.warning || '上游配置已保存并生效')
+        // Only a successful login in this editor supplies a fresh catalog.
+        const fromLogin =
+          loginModels.length > 0 &&
+          loginModels.length === payload.models.length &&
+          loginModels.every((id, i) => id === payload.models[i])
+        if (payload.auto_models && !fromLogin)
+          void window.pulseDiscover?.(payload.name, { force: true })
       } catch (e) {
         if (active) error(e.message)
         else toast(e.message)
@@ -897,7 +1041,7 @@ const providerUI = (() => {
       const el = e.target.closest('button')
       if (!el || el.disabled) return
       error('')
-      if (el.dataset.model !== undefined || ['all', 'reset'].includes(el.dataset.up)) editedModels = true
+      if (el.dataset.model !== undefined || ['all', 'reset'].includes(el.dataset.up)) manualModels()
       if (el.dataset.model !== undefined) {
         const selected = new Set(csv(f.models.value)),
           model = choices[+el.dataset.model]
@@ -916,13 +1060,14 @@ const providerUI = (() => {
       }
     }
     f.models.oninput = () => {
-      editedModels = true
+      manualModels()
       drawModels()
     }
     modelFilter.oninput = drawModels
     modelFilter.onkeydown = (e) => {
       if (e.key === 'Enter') e.preventDefault()
     }
+    syncMode()
     drawModels()
     name.oninput = () => {
       validateName()
@@ -948,6 +1093,7 @@ const providerUI = (() => {
         sourceMode(source)
       }
       f.base_url.oninput = () => {
+        syncMode()
         // Do not automatically map a detected secret to a different origin.
         if (autoEnv && t.base_url && t.base_url !== f.base_url.value.trim()) {
           manualCredential()

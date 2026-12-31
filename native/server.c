@@ -352,7 +352,7 @@ static int run(int argc, char **argv) {
                 return 2;
             workers = (int)n;
         } else if (eq(argv[i], "--version")) {
-            puts("Pulse 0.3.0 (C11)");
+            puts("Pulse 0.3.1 (C11)");
             return 0;
         } else {
             puts("pulse --config config.json [--threads N]");

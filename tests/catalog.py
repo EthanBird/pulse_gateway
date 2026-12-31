@@ -96,11 +96,17 @@ def compare_source(providers, checkout):
     for name, body in profiles.items():
         if name == "muse-subscription":  # device grant needs a separate adapter
             continue
+        if name == "opencode-go":
+            # jcode's pinned Go entry predates the public inference API.
+            assert 'api_base: "https://opencode.ai/zen/go/v1"' in body
+            assert providers[name]["base_url"] == "https://opencode.ai/inference/go/openai/v1"
+            assert providers[name]["models"] == []
+            continue
         assert providers[name]["base_url"] == re.search(r'api_base: "([^"]+)"', body)[1], name
         model = re.search(r'default_model: Some\("([^"]+)"\)', body)
         if model:
             assert providers[name]["models"][0] == model[1], name
-    print("jcode verified 55 model providers and aliases, 44 direct profiles and 1 device-flow bridge")
+    print("jcode verified 55 model providers and aliases, 43 original endpoints, 1 current Go endpoint and 1 device-flow bridge")
 
 
 if __name__ == "__main__":

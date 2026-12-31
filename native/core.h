@@ -13,6 +13,10 @@ typedef struct Client {
     size_t nnets;
     u64 expires;
 } Client;
+typedef struct ModelEntry {
+    const char *id;
+    Json *owner; /* NULL if there are multiple owners and no default among them */
+} ModelEntry;
 typedef struct Snapshot {
     Arena pages;
     u64 revision, interval;
@@ -22,6 +26,8 @@ typedef struct Snapshot {
     Client *clients;
     size_t count;
     Json *providers[256];
+    ModelEntry *model_index;
+    size_t model_mask;
 } Snapshot;
 extern atomic_int active;
 extern u64 started;
@@ -35,6 +41,10 @@ void config_release(Snapshot *s);
 const char *identify(Req *r);
 Json *lookup_provider(Snapshot *s, const char *name);
 void transport_exit(void);
+void catalog_prepare(Req *r, Json *p);
+void index_models(Snapshot *s);
+void discovery_reply(Req *r, Json *p, Json *source, u64 start);
+void resolve_model(Req *r, const Json *body);
 void ws_init(int cpus);
 const char *stats_text(void);
 bool send_head(Req *r, int status, const char *type, int64_t n, const char *body);
