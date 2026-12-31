@@ -1,64 +1,121 @@
-name: Windows relay tuning
+name: Pulse upgrade validation on Windows and Linux
 on:
   workflow_dispatch:
+    inputs:
+      build_id:
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
 jobs:
-  tune:
+  benchmark:
     if: github.ref == 'refs/heads/win-relay-lab'
-    runs-on: windows-2025
-    timeout-minutes: 12
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux-x86_64, suffix: ''}
+          - {runner: windows-2025, target: windows-x86_64, suffix: .exe}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      SUFFIX: ${{ matrix.suffix }}
+      BASELINE: build/baseline/pulse${{ matrix.suffix }}
+      CANDIDATE: build/candidate/pulse${{ matrix.suffix }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 52978414985
-          github-token: ${{ github.token }}
-          name: drivers-windows-x86_64
-          path: build/driver
-      - name: Vary only the WS event loop count in an isolated build
-        shell: bash
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          p=Path("native/ws.c")
-          s=p.read_text().replace("SHARDS = 4,", "SHARDS = 4,")
-          s=s.replace("shard_count = cpus <= 2 ? 2 : SHARDS;", 'shard_count = (atoi(getenv("LAB_THREADS")) == 2 ? 2 : SHARDS);')
-          assert "LAB_THREADS" in s
-          p.write_text(s)
-          PY
-      - if: runner.os == 'Windows'
-        name: Restore vcpkg binary packages
-        uses: actions/cache@v4
-        with:
-          path: ~/AppData/Local/vcpkg/archives
-          key: vcpkg-pulse-x64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: vcpkg-pulse-x64-
-      - if: runner.os == 'Windows'
-        name: Build Windows x64 C11 executable and isolated OAuth fixture
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
-          clang --version
-          wasm-ld --version
-          vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
-          python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-      - name: Compare loop counts in both orders
-        shell: bash
+      - name: Verify the exact Pulse revision, successful target and artifact digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_id }}
         run: |
           set -euo pipefail
-          for n in 2 4 4 2; do
-            echo "LAB_THREADS=$n"
-            LAB_THREADS=$n build/driver/pulse-wsbench.exe --candidate build/pulse.exe --warmup .7 --seconds 2 --concurrency 8,32,128 --output build/ws-$n.json
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          gh api "$api" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch main --arg sha 492a33b2ddd8ff54dd45cc3557efbde6f979d40c '
+            .head_repository.full_name==$repo and .head_branch==$branch and .head_sha==$sha
+              and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch"'
+          for attempt in {1..48}; do
+            state=$(gh api "$api/jobs" | jq -r --arg name "$TARGET" '[.jobs[] | select(.name==$name)] | first | .conclusion // "waiting"' | tr -d '\r')
+            case "$state" in
+              success) break ;;
+              waiting) sleep 10 ;;
+              *) echo "Build ended with $state"; exit 1 ;;
+            esac
           done
+          test "$state" = success
+          info=$(gh api "$api/artifacts" | jq -ec --arg name "pulse-$TARGET" '
+            [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0]')
+          id=$(jq -r .id <<<"$info" | tr -d '\r')
+          digest=$(jq -r .digest <<<"$info" | tr -d '\r')
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p build/results build/baseline
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > build/candidate.zip
+          echo "${digest#sha256:}  build/candidate.zip" | sha256sum -c -
+          python -m zipfile -e build/candidate.zip build/candidate
+          test -f "$CANDIDATE"
+          echo "baseline=Pulse-v0.2.1 candidate=Pulse-492a33b run=$RUN"
+      - uses: actions/download-artifact@v4
+        with:
+          name: drivers-${{ matrix.target }}
+          run-id: 52978414985
+          github-token: ${{ github.token }}
+          path: build/driver
+      - name: Verify both Pulse releases, use the same load generator
+        id: ready
+        run: |
+          set -euo pipefail
+          name="pulse-v0.2.1-$TARGET"
+          url="https://github.com/EthanBird/pulse_gateway/releases/download/v0.2.1/$name"
+          if [[ $RUNNER_OS == Windows ]]; then
+            curl -fsSL --retry 3 "$url.zip" -o old.zip
+            echo 'fb34cc2bb3e0fcfcbdfcb6872a5d417d04a327f7c3ff1ed2d8f0ac0e78560857  old.zip' | sha256sum -c -
+            python -m zipfile -e old.zip .
+            cp "$name/"*.dll "$name/pulse.exe" build/baseline/
+          else
+            curl -fsSL --retry 3 "$url.tar.gz" -o old.tar.gz
+            echo 'fd88391f3a146ffe5231bff1f5064b0694cd3821fb23d6a5fd2ce490f45ebde3  old.tar.gz'|sha256sum -c -
+            tar -xOf old.tar.gz "$name/pulse" > "$BASELINE"
+            chmod +x "$CANDIDATE" "$BASELINE" build/driver/pulse-{bench,wsbench}
+          fi
+          sha256sum "$BASELINE" "$CANDIDATE" "build/driver/pulse-bench$SUFFIX" "build/driver/pulse-wsbench$SUFFIX"
+      - name: Compare HTTP and WS under identical conditions
+        run: |
+          set -euo pipefail
+          args=(--baseline "$BASELINE" --candidate "$CANDIDATE" --seconds 5)
+          "build/driver/pulse-bench$SUFFIX" "${args[@]}" --warmup 1 --skip-direct --stats off --path both --concurrency 32,128 --output build/results/http.json
+          "build/driver/pulse-wsbench$SUFFIX" "${args[@]}" --warmup 1.5 --concurrency 8,32 --output build/results/ws.json
+      - name: Check all clients for progress at 128 (old version may starve some clients)
+        run: |
+          set -euo pipefail
+          if ! "build/driver/pulse-wsbench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" --warmup 1.5 --seconds 5 --concurrency 128 --output build/results/ws128.json; then
+            jq -e 'any(.results[]; .label=="candidate" and .valid==true)' build/results/ws128.json
+          fi
+      - name: Log compact JSON in independently identifiable Base64 chunks
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, json, os, zlib
+          from pathlib import Path
+          for path in sorted(Path("build/results").glob("*.json")):
+              data = json.loads(path.read_bytes())
+              raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+              encoded = base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
+              size = 1024
+              chunks = (len(encoded) + size - 1) // size
+              key = f"{os.environ['TARGET']} {path.name}"
+              print("PULSE_JSON_SHA256", key, hashlib.sha256(raw).hexdigest())
+              for i in range(chunks):
+                  print("PULSE_JSON_ZLIB", key, f"{i+1}/{chunks}", encoded[i*size:(i+1)*size])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        with:
+          name: benchmark-${{ matrix.target }}
+          path: build/results/*.json
+          if-no-files-found: error
