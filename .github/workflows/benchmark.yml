@@ -1,181 +1,64 @@
-name: Compare Pulse and rustgw HTTP and WebSocket performance
+name: Windows relay tuning
 on:
   workflow_dispatch:
-    inputs:
-      build_id:
-        description: Native release builds run ID for this branch and commit
-        type: string
-        required: true
 permissions:
   contents: read
   actions: read
-
 jobs:
-  # Build in parallel on separate hosts so compilation cannot perturb the timed runs.
-  rustgw-linux:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pure-c'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: zane-i/llm-gateway-rs
-          ref: refs/tags/v1.0.1
-          persist-credentials: false
-      - name: Verify rustgw source and build its locked release profile
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = a88187798a657031eeb319a3af51d40ff66a3ae0
-          rustc --version
-          cargo build --release --locked --bin rustgw
-          sha256sum target/release/rustgw
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rustgw-linux-x86_64
-          path: target/release/rustgw
-          if-no-files-found: error
-          retention-days: 1
-
-  drivers:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pure-c'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: ubuntu-24.04, target: linux-x86_64, suffix: ''}
-          - {runner: windows-2025, target: windows-x86_64, suffix: .exe}
+  tune:
+    if: github.ref == 'refs/heads/win-relay-lab'
+    runs-on: windows-2025
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Compile HTTP and WebSocket load generators
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustc --version
-          for manifest in tests/bench/Cargo.toml tests/bench/ws/Cargo.toml; do
-            cargo build --locked --release --manifest-path "$manifest" --target-dir build/driver
-          done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-python@v5
         with:
-          name: drivers-${{ matrix.target }}
-          path: |
-            build/driver/release/pulse-bench${{ matrix.suffix }}
-            build/driver/release/pulse-wsbench${{ matrix.suffix }}
-          if-no-files-found: error
-          retention-days: 1
-
-  benchmark:
-    needs: [rustgw-linux, drivers]
-    name: ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 16
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: ubuntu-24.04, target: linux-x86_64, suffix: ''}
-          - {runner: windows-2025, target: windows-x86_64, suffix: .exe}
-    defaults:
-      run:
-        shell: bash
-    env:
-      TARGET: ${{ matrix.target }}
-      SUFFIX: ${{ matrix.suffix }}
-      BASELINE: build/baseline/rustgw${{ matrix.suffix }}
-      CANDIDATE: build/candidate/pulse${{ matrix.suffix }}
-    steps:
-      - name: Verify the exact Pulse revision, successful target and artifact digest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ inputs.build_id }}
-        run: |
-          set -euo pipefail
-          [[ "$RUN" =~ ^[0-9]+$ ]]
-          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
-          gh api "$api" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" '
-            .head_repository.full_name==$repo and .head_branch==$branch and .head_sha==$sha
-              and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch"'
-          for attempt in {1..48}; do
-            state=$(gh api "$api/jobs" | jq -r --arg name "$TARGET" '[.jobs[] | select(.name==$name)] | first | .conclusion // "waiting"' | tr -d '\r')
-            case "$state" in
-              success) break ;;
-              waiting) sleep 10 ;;
-              *) echo "Build ended with $state"; exit 1 ;;
-            esac
-          done
-          test "$state" = success
-          info=$(gh api "$api/artifacts" | jq -ec --arg name "pulse-$TARGET" '
-            [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0]')
-          id=$(jq -r .id <<<"$info" | tr -d '\r')
-          digest=$(jq -r .digest <<<"$info" | tr -d '\r')
-          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          mkdir -p build/results build/baseline
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > build/candidate.zip
-          echo "${digest#sha256:}  build/candidate.zip" | sha256sum -c -
-          python -m zipfile -e build/candidate.zip build/candidate
-          test -f "$CANDIDATE"
-          echo "baseline=rustgw-v1.0.1 candidate=Pulse-$GITHUB_SHA run=$RUN"
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: drivers-${{ matrix.target }}
+          run-id: 52978414985
+          github-token: ${{ github.token }}
+          name: drivers-windows-x86_64
           path: build/driver
-      - if: runner.os == 'Linux'
-        uses: actions/download-artifact@v4
-        with:
-          name: rustgw-linux-x86_64
-          path: build/baseline
-      - if: runner.os == 'Windows'
-        name: Verify published rustgw v1.0.1 Windows executable
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 https://github.com/zane-i/llm-gateway-rs/releases/download/v1.0.1/rustgw-v1.0.1-windows-x86_64-gnu.exe -o "$BASELINE"
-          echo "e76d3c14869784de3814d35de08d159cdfb5581d4830c90af317f9e63935a0da  $BASELINE" | sha256sum -c -
-      - name: Identify both programs on the same host
-        id: ready
-        run: |
-          set -euo pipefail
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            chmod +x "$CANDIDATE" "$BASELINE" build/driver/pulse-{bench,wsbench}
-          fi
-          sha256sum "$BASELINE" "$CANDIDATE" "build/driver/pulse-bench$SUFFIX" "build/driver/pulse-wsbench$SUFFIX"
-      - name: Measure HTTP paths with statistics off and on
-        run: |
-          "build/driver/pulse-bench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" \
-            --warmup 1 --seconds 5 --stats both --path both --concurrency 16,32,64,128 \
-            --output build/results/http.json
-      - name: Measure WebSocket throughput and latency
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: |
-          "build/driver/pulse-wsbench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" \
-            --concurrency 8,16,32,64,128 --warmup 1.5 --seconds 5 --output build/results/ws.json
-      - name: Measure WebSocket overhead with statistics enabled
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: |
-          "build/driver/pulse-wsbench$SUFFIX" --baseline "$BASELINE" --candidate "$CANDIDATE" \
-            --concurrency 32 --warmup 1.5 --seconds 5 --stats --output build/results/ws-stats.json
-      - name: Log compact JSON in independently identifiable Base64 chunks
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+      - name: Vary only the WS event loop count in an isolated build
+        shell: bash
         run: |
           python - <<'PY'
-          import base64, hashlib, json, os, zlib
           from pathlib import Path
-          for path in sorted(Path("build/results").glob("*.json")):
-              data = json.loads(path.read_bytes())
-              raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-              encoded = base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
-              size = 1024
-              chunks = (len(encoded) + size - 1) // size
-              key = f"{os.environ['TARGET']} {path.name}"
-              print("PULSE_JSON_SHA256", key, hashlib.sha256(raw).hexdigest())
-              for i in range(chunks):
-                  print("PULSE_JSON_ZLIB", key, f"{i+1}/{chunks}", encoded[i*size:(i+1)*size])
+          p=Path("native/ws.c")
+          s=p.read_text().replace("SHARDS = 4, SESSION_LIMIT", "SHARDS = 8, SESSION_LIMIT")
+          s=s.replace("shard_count = cpus <= 2 ? 2 : SHARDS;", 'shard_count = atoi(getenv("LAB_THREADS"));')
+          assert "LAB_THREADS" in s
+          p.write_text(s)
           PY
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+      - if: runner.os == 'Windows'
+        name: Restore vcpkg binary packages
+        uses: actions/cache@v4
         with:
-          name: benchmark-${{ matrix.target }}
-          path: build/results/*.json
-          if-no-files-found: error
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-pulse-x64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: vcpkg-pulse-x64-
+      - if: runner.os == 'Windows'
+        name: Build Windows x64 C11 executable and isolated OAuth fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          clang --version
+          wasm-ld --version
+          vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
+          python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+      - name: Compare loop counts in both orders
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in 4 2 8 8 2 4; do
+            echo "LAB_THREADS=$n"
+            LAB_THREADS=$n build/driver/pulse-wsbench.exe --candidate build/pulse.exe --warmup .7 --seconds 2 --concurrency 8,32,128 --output build/ws-$n.json
+          done
