@@ -1,0 +1,28 @@
+{
+  "listen": "127.0.0.1",
+  "port": 8126,
+  "reload_secs": 5,
+  "default_provider": "primary",
+  "providers": [
+    {
+      "name": "primary",
+      "base_url": "https://api.openai.com/v1",
+      "api_key": "env:PULSE_UP_OPENAI",
+      "models": ["gpt-4o", "gpt-4.1"]
+    },
+    {
+      "name": "local",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "proxy_no_proxy": "localhost,127.0.0.1",
+      "session_header": "x-session-id",
+      "models": ["qwen3:8b"]
+    }
+  ],
+  "model_routes": [{"match": "qwen", "lane": "local"}],
+  "model_aliases": {"fast": {"provider": "local", "model": "qwen3:8b"}},
+  "models_include_upstream": true,
+  "client_keys": [
+    {"label": "developer", "sha256": "file:keys/developer.sha256", "allow": ["127.0.0.1/32", "::1"]}
+  ],
+  "stats": {"enabled": true}
+}

@@ -1,0 +1,36 @@
+namespace visual
+
+// Each row is a 15-second aggregate. Integer timestamps are converted to
+// ages by the host. Keep totals at full precision even under heavy traffic.
+@export("pulse_bins")
+pub fn bins(rows: [f64], mut out: [f64], span: u32) -> u32 {
+    let n = out.len()/4
+    if n == 0 || span == 0 { return 0 }
+    for i in 0..out.len() { out[i] = 0.0 }
+    let count: u32 = 0
+    for i in 0..rows.len()/5 {
+        let age = rows[i*5]
+        if !(age >= 0.0 && age < span.to_f64()) { continue }
+        let idx = (n-1-age.to_u64()*n/span.to_u64())*4
+        for col in 0..4 { out[idx+col] += rows[i*5+1+col] }
+        count += 1
+    }
+    count
+}
+
+// Parametric curves share their control points with the SVG wires.
+@export("pulse_curve")
+pub fn curve(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
+    let u = 1.0-t
+    a*u*u*u + 3.0*b*t*u*u + 3.0*c*t*t*u + d*t*t*t
+}
+test "bezier endpoint" {
+    assert curve(1.0,2.0,3.0,4.0,1.0) == 4.0
+}
+
+test "weighted time bins exclude expired rows" {
+    let input: [f64; 15] = [0.0,1.0,50.0,40.0,0.0, 9.0,5.0,250.0,6.0,1.0, 11.0,2.0,0.0,0.0,0.0]
+    let result: [f64; 8] = [0.0; 8]
+    assert bins(input,mut result,10) == 2
+    assert result[0] == 5.0 && result[4] == 1.0
+}

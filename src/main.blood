@@ -1,0 +1,73 @@
+namespace pulse
+
+// Foreign calls use borrowed length-delimited slices, never retained by the host.
+shareable extern service IO {
+    fn read(mode: u64, key: [u8], mut dst: [u8]) -> u64 = "pg_read"
+    fn set(mode: u64, key: [u8], value: [u8]) = "pg_set"
+    fn reply(code: u64, mime: [u8], data: [u8]) = "pg_reply"
+    fn check(mode: u64, a: [u8], b: [u8]) -> bool = "pg_check"
+    fn publish(raw: [u8], resolved: [u8], bind: [u8], reload: u64, save: bool) -> bool = "pg_publish"
+    fn now() -> u64 = "pg_now"
+    fn http(mode: u64, url: [u8], body: [u8]) -> u64 = "pg_http"
+    fn count(code: u64, input: u64, output: u64, cached: u64, entry: [u8]) = "pg_count"
+    fn socket(mode: u64, key: [u8], data: [u8]) -> bool = "pg_socket"
+}
+
+fn read(mode: u64, key: str) -> str needs { IO } {
+    let buf: Vec<u8> = Vec.filled(512, 0)
+    let n = IO.read(mode, key, mut buf.items.slice_mut(0, 512))
+    if n == 0 || n > 67108864 { return "" }
+    if n > 512 {
+        buf = Vec.filled(n, 0)
+        if IO.read(mode, key, mut buf.items.slice_mut(0, n)) != n { return "" }
+    }
+    std.text.from_utf8_slice(buf[0..n]) ?? ""
+}
+
+fn header(key: str) -> str needs { IO } { read(0, key) }
+fn sha(s: str) -> str needs { IO } { read(3, s) }
+fn json(code: u64, s: str) needs { IO } { IO.reply(code, "application/json; charset=utf-8", s) }
+fn error(code: u64, msg: str) needs { IO } {
+    json(code, "{\"error\":{\"message\":${std.json.encode(msg)},\"type\":\"gateway_error\",\"code\":$code}}")
+}
+fn parse(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
+fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+fn field(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
+fn flag(v: std.json.Value, k: str, fallback: bool) -> bool { get(v,k).as_bool() ?? fallback }
+fn num(v: std.json.Value, k: str, fallback: u64) -> u64 { get(v,k).as_u64() ?? fallback }
+fn or_default(s: str, fallback: str) -> str { if s.is_empty() { fallback.clone() } else { s.clone() } }
+fn q(s: str) -> str { std.json.encode(s) }
+fn names(v: std.json.Value) -> Vec<str> {
+    let ks: Vec<str> = []
+    if v is .Object { keys, values: _ } {
+        for i in 0..keys.len() { ks.push(keys[i].clone()) }
+    }
+    ks
+}
+fn put(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key { o.push(keys[i], values[i]) }
+        }
+    }
+    if !value.is_null() { o.push(key, value) }
+    o.finish()
+}
+fn set_str(v: std.json.Value, k: str, s: str) -> std.json.Value {
+    put(v, k, .Str { value: s.clone() })
+}
+fn at(v: std.json.Value, i: u64) -> std.json.Value { v.at(i) ?? .Null }
+fn list(items: Vec<std.json.Value>) -> std.json.Value { parse(std.json.encode(items)) }
+fn strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() { if at(v,i).as_str() is .Some(s) { out.push(s) } }
+    out
+}
+test "JSON helpers preserve nested fields" {
+    let root = parse("{\"p\":{\"x\":true}}")
+    let cfg = set_str(root, "label", "Agent")
+    assert field(cfg, "label") == "Agent"
+    assert flag(get(cfg, "p"), "x", false)
+    assert names(cfg).len() == 2
+}

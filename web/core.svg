@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 220" fill="none">
+<defs>
+ <linearGradient id="edge"><stop stop-color="#28e8ca"/><stop offset=".22" stop-color="#3cb9a6"/><stop offset=".5" stop-color="#adfff1"/><stop offset=".76" stop-color="#148f8e"/><stop offset="1" stop-color="#60f9e0"/></linearGradient>
+ <linearGradient id="glass" x1=".2" y1=".1" x2=".74" y2="1"><stop stop-color="#27877d"/><stop offset=".32" stop-color="#104e4c"/><stop offset=".68" stop-color="#0b4547"/><stop offset="1" stop-color="#20b7a4"/></linearGradient>
+ <linearGradient id="wall"><stop stop-color="#136a63"/><stop offset=".4" stop-color="#0e3437"/><stop offset=".48" stop-color="#208c7b"/><stop offset=".5" stop-color="#4dc6aa"/><stop offset=".52" stop-color="#14605d"/><stop offset=".9" stop-color="#0a2029"/><stop offset="1" stop-color="#146a68"/></linearGradient>
+ <radialGradient id="light"><stop stop-color="#71ffe5" stop-opacity=".65"/><stop offset="1" stop-color="#06ffdc" stop-opacity="0"/></radialGradient>
+ <pattern id="dots" width="8" height="5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="#c0ffec" opacity=".52"/></pattern>
+ <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="4"/></filter>
+ <path id="lid" d="M41 78Q31 72 41 66L118 23Q130 16 142 23L219 66Q229 72 219 78L142 121Q130 128 118 121Z"/>
+ <g id="layer">
+  <path d="M36 72v13q0 4 5 7l77 43q12 7 24 0l77-43q5-3 5-7V72" fill="url(#wall)" stroke="url(#edge)" stroke-width="1.2"/>
+  <path d="M39 83l79 44q12 7 24 0l79-44" stroke="#62ffe4" stroke-opacity=".34"/>
+  <path d="M50 92l34 19m97-4 7-4m4-2 7-4" stroke="#7bffdf" stroke-width="2" stroke-linecap="round"/>
+  <use href="#lid" fill="url(#glass)" stroke="url(#edge)" stroke-width="2"/>
+  <use href="#lid" fill="url(#dots)" opacity=".7"/>
+  <use href="#lid" transform="translate(13 7.2) scale(.9)" stroke="#8fffe7" opacity=".4"/>
+ </g>
+</defs>
+<ellipse cx="130" cy="137" rx="130" ry="80" fill="url(#light)"/>
+<use href="#lid" y="74" stroke="#27e1be" opacity=".28" stroke-dasharray="4 4"/>
+<use href="#layer" y="52" opacity=".87"/>
+<use href="#lid" y="45" stroke="#02ffce" stroke-width="8" filter="url(#glow)"/>
+<use href="#layer" y="26"/>
+<use href="#lid" y="19" stroke="#40ffdc" stroke-width="9" filter="url(#glow)"/>
+<use href="#layer"/>
+<ellipse cx="130" cy="72" rx="77" ry="40" fill="url(#light)" opacity=".6"/>
+<g transform="matrix(1 .55 -1 .55 130 72)" stroke="#aaffef" stroke-width="1" opacity=".45">
+ <rect x="-36" y="-36" width="72" height="72" rx="9"/>
+ <path d="M-36-12h-14m14 24h-14M36-12h14M36 12h14M-12-36v-14m24 14v-14m-24 86v14m24-14v14"/>
+</g>
+<path id="wave" d="M96 72h16l10-19 15 38 10-19h17" stroke="#bdfff0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<use href="#wave" filter="url(#glow)" stroke-width="9"/>
+<use href="#wave" stroke="white"/>
+</svg>

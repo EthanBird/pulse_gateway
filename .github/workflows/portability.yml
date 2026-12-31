@@ -1,0 +1,55 @@
+name: Native portability
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          brew install llvm lld curl openssl@3
+          curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.28
+          export PATH="$HOME/.blood/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
+          python build.py "-DCMAKE_PREFIX_PATH=$(brew --prefix curl);$(brew --prefix openssl@3)"
+          python -m pip install -r tests/requirements.txt
+          python tests/integration.py
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.ps1 -OutFile "$env:RUNNER_TEMP/install.ps1"
+          pwsh -File "$env:RUNNER_TEMP/install.ps1" -Version 0.0.28
+          $env:Path = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\LLVM\bin;$env:Path"
+          vcpkg install curl:x64-windows openssl:x64-windows
+          python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r tests/requirements.txt
+          python tests/integration.py
+  linux:
+    runs-on: ubuntu-latest
+    container: python:3.13-trixie
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          apt-get update
+          apt-get install -y --no-remove cmake clang lld libcurl4-openssl-dev libssl-dev
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh --version 0.0.28
+          export PATH="$HOME/.blood/bin:$PATH"
+          python build.py
+          python -m pip install -r tests/requirements.txt
+          python tests/integration.py

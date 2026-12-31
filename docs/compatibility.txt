@@ -1,0 +1,59 @@
+mock upstream listening on ws://127.0.0.1:48041/v1/responses
+Pulse  http://127.0.0.1:46209  •  32 workers
+turn1 stream ok: 3 events, id=resp_1, item=message
+turn2 stream ok: 3 events, id=resp_2, reply=delta:1
+upload: turn1 184 B -> turn2 221 B
+handshake ok: session=ses_56a0b88b… openai-beta=responses_websockets=2026-02-06
+non-stream ok: id=resp_3 output_items=1
+tool turn ok: function_call replayed, function_call_output sent as delta
+PASS  HTTP /v1/responses bridge: full -> delta, SSE, non-stream, tool call, persistent socket
+Pulse  http://127.0.0.1:52003  •  32 workers
+turn1 upload  89452 B   turn2 upload   267 B   (99.7% smaller)
+response ids: resp_1 → resp_2
+PASS  transparent: bytes, credentials, session header, incremental continuation
+by_request rows: 2  (ws rows with usage: 2)
+     0s ago  ws  upload     267 B  prompt   381  cached   256  hit 0.672  ttft 1.781 ms
+     0s ago  ws  upload   89452 B  prompt    10  cached     0  hit 0.000  ttft 3.581 ms
+PASS per-turn hit rate 0.671916 == 256/381
+PASS upload per turn differs as it should: 267 B vs 89452 B
+PASS aggregate stays pooled (0.654731 vs per-turn 0.671916)
+turn1 upstream input: 1 items, previous=None
+turn2 upstream input: 1 items, previous=resp_1
+PASS turn 2 went as a delta
+PASS turn 1 went whole
+turn1 upstream input: 1 items, previous=None
+turn2 upstream input: 3 items, previous=None
+PASS turn 2 stayed whole (model not listed)
+PASS turn 1 went whole
+rows: 3  requests=12  cache_read_rows=[(768, 1173, 0.654731), (512, 782, 0.654731), (256, 391, 0.654731)]
+PASS  one row per turn landed in /stats
+PASS  cache read reported: 768 tokens
+PASS cache_hit_rate equals cache_read / prompt_tokens on a row that saw cache
+turn1 reply: id=resp_1 reasoning=1 other=1
+turn1 upstream: 1 items, previous=None
+turn2 upstream: 1 items, previous=resp_1
+PASS turn 1 went whole
+PASS turn 2 became a delta despite the missing reasoning
+turn2 -> response.failed
+turn3 -> response.completed
+turn1 upstream: 1 items, previous=None
+turn2 upstream: 1 items, previous=resp_1
+turn3 upstream: 3 items, previous=None
+PASS the full resend after a failed delta goes whole and drops nothing
+WS frames stats=on: old=15 new=15 frames; client responses old=15 new=15
+WS stats=on: BYTE_IDENTICAL
+WS frames stats=off: old=15 new=15 frames; client responses old=15 new=15
+WS stats=off: BYTE_IDENTICAL
+SSE stats=on: old=4 cases new=4 cases
+  stream       status old=200 new=200 bytes old=1092 new=1092 SAME
+  stream_false status old=200 new=200 bytes old=143 new=143 SAME
+  mock_error   status old=200 new=200 bytes old=113 new=113 SAME
+  mock_close   status old=200 new=200 bytes old=158 new=158 SAME
+SSE stats=on: BYTE_IDENTICAL
+SSE stats=off: old=4 cases new=4 cases
+  stream       status old=200 new=200 bytes old=1092 new=1092 SAME
+  stream_false status old=200 new=200 bytes old=143 new=143 SAME
+  mock_error   status old=200 new=200 bytes old=113 new=113 SAME
+  mock_close   status old=200 new=200 bytes old=158 new=158 SAME
+SSE stats=off: BYTE_IDENTICAL
+SEMANTIC_DIFF_OK
