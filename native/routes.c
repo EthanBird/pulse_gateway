@@ -1,0 +1,509 @@
+#include "core.h"
+/* Non-owning top-level lookups. Skip whole strings via libc's vectorized
+ * memchr, checking escape parity at candidate closing quotes. */
+static const char *ws_skip(const char *p, const char *end) {
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n'))
+        p++;
+    return p;
+}
+static const char *string_end(const char *p, const char *end) {
+    const char *base = ++p;
+    while (p < end) {
+        const char *q = memchr(p, '"', (size_t)(end - p));
+        if (!q)
+            return NULL;
+        const char *s = q;
+        while (s > base && s[-1] == '\\')
+            s--;
+        if (!((q - s) & 1))
+            return q + 1;
+        p = q + 1;
+    }
+    return NULL;
+}
+static const char *value_end(const char *p, const char *end) {
+    if (p >= end)
+        return NULL;
+    if (*p == '"')
+        return string_end(p, end);
+    if (*p != '{' && *p != '[') {
+        const char *start = p;
+        while (p < end && *p > 32 && *p != ',' && *p != '}' && *p != ']')
+            p++;
+        return p > start ? p : NULL;
+    }
+    char closing[96];
+    size_t depth = 0;
+    do {
+        if (p == end)
+            return NULL;
+        if (*p == '"') {
+            p = string_end(p, end);
+            if (!p)
+                return NULL;
+            continue;
+        }
+        if (*p == '[' || *p == '{') {
+            if (depth == sizeof closing)
+                return NULL;
+            closing[depth++] = *p == '[' ? ']' : '}';
+        } else if ((*p == ']' || *p == '}') && closing[--depth] != *p)
+            return NULL;
+        p++;
+    } while (depth);
+    return p;
+}
+const char *span_string(Span s) {
+    if (!s.start || *s.start != '"' || s.end - s.start < 2)
+        return "";
+    size_t n = (size_t)(s.end - s.start - 2);
+    if (memchr(s.start + 1, '\\', n))
+        return str(parse_n(s.start, n + 2));
+    if (memchr(s.start + 1, 0, n))
+        return "";
+    return copy_n(s.start + 1, n);
+}
+Span member_span(const char *data, size_t n, const char *name) {
+    Span none = {0};
+    if (!data || !n)
+        return none;
+    const char *end = data + n, *p = ws_skip(data, end);
+    size_t len = strlen(name);
+    if (p == end || *p != '{')
+        return none;
+    while ((p = ws_skip(p + 1, end)) < end && *p == '"') {
+        const char *e = string_end(p, end);
+        if (!e)
+            break;
+        size_t k = (size_t)(e - p - 2);
+        bool same = (k == len && !memcmp(p + 1, name, len)) ||
+                    (k > len && memchr(p + 1, '\\', k) && eq(span_string((Span){p, e}), name));
+        p = ws_skip(e, end);
+        if (p == end || *p != ':')
+            break;
+        const char *v = ws_skip(p + 1, end);
+        e = value_end(v, end);
+        if (!e)
+            break;
+        if (same)
+            return (Span){v, e};
+        p = ws_skip(e, end);
+        if (p == end || *p != ',')
+            break;
+    }
+    return none;
+}
+static int clock_min(const char *s) {
+    int h, m;
+    if (sscanf(s, "%d:%d", &h, &m) != 2)
+        return 0;
+    return h % 25 * 60 + m % 60;
+}
+static bool peak(Json *cfg) {
+    Json *h = get(cfg, "peak_hours"), *days = get(h, "days"), *windows = get(h, "windows"), *item;
+    const char *tz = field(h, "timezone");
+    if (starts(tz, "UTC"))
+        tz += 3;
+    Json *off = get(h, "utc_offset_minutes");
+    int offset = cJSON_IsNumber(off) ? off->valueint : 480;
+    if (*tz) {
+        int sign = *tz == '-' ? -1 : 1;
+        if (*tz == '+' || *tz == '-')
+            tz++;
+        offset = sign * (strchr(tz, ':') ? clock_min(tz) : atoi(tz) % 25 * 60);
+    }
+    if (offset > 840 || offset < -840)
+        return false;
+    int64_t local = (int64_t)time(NULL) + offset * 60;
+    int day = (int)((local / 86400 + 3) % 7), minute = (int)((local / 60) % 1440);
+    static const char *dow[] = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"};
+    bool on =
+        (!cJSON_GetArraySize(days) && day < 5) || listed(days, "all") || listed(days, dow[day]) ||
+        (day < 5 ? (listed(days, "weekdays") || listed(days, "mon-fri")) : listed(days, "weekends"));
+    if (!on)
+        return false;
+    if (!cJSON_GetArraySize(windows))
+        return (minute >= 480 && minute < 720) || (minute >= 840 && minute < 1080);
+    cJSON_ArrayForEach(item, windows) {
+        const char *s = str(item), *dash = strchr(s, '-');
+        if (dash && minute >= clock_min(s) && minute < clock_min(dash + 1))
+            return true;
+    }
+    return false;
+}
+static Json *select_route(Req *r, const char *model) {
+    const char *path = r->path;
+    Json *cfg = r->cfg;
+    if (r->scoped) {
+        const char *s = path + (starts(path, "/p/") ? 3 : 11), *cut = strchr(s, '/');
+        r->path = cut ? cut : "/";
+        return lookup_provider(r->snap, cut ? copy_n(s, (size_t)(cut - s)) : s);
+    }
+    const char *name = field(cfg, "default_provider");
+    r->model = model;
+    Json *aliases = get(cfg, "model_aliases"), *a = get(aliases, model);
+    if (a) {
+        if (get(a, "peak"))
+            a = get(a, peak(cfg) ? "peak" : "off_peak");
+        name = fallback(field(a, "provider"), name);
+        r->model = field(a, "model");
+    } else {
+        Json *published = get(cfg, "models_publish");
+        if (*model && !flag(cfg, "model_alias_wildcard", true) &&
+            (cJSON_GetArraySize(published) || cJSON_GetArraySize(aliases)) && !listed(published, model))
+            return NULL;
+        const char *slash = strchr(model, '/');
+        if (slash && slash != model) {
+            Json *p = lookup_provider(r->snap, copy_n(model, (size_t)(slash - model)));
+            if (p) {
+                r->model = slash + 1;
+                return p;
+            }
+        }
+        Json *rule;
+        cJSON_ArrayForEach(rule, get(cfg, "model_routes")) if (starts(model, field(rule, "match"))) {
+            name = fallback(field(rule, "lane"), fallback(field(rule, "provider"), field(rule, "to")));
+            break;
+        }
+    }
+    return lookup_provider(r->snap, name);
+}
+const char *url_for(Json *p, const char *path, const char *model, bool ws) {
+    const char *url = field(p, "base_url"), *dest = path;
+    if (ws) {
+        if (*field(p, "ws_base_url"))
+            url = field(p, "ws_base_url");
+        else if (starts(url, "http"))
+            url = fmt("ws%s", url + 4);
+        dest = fallback(field(p, "ws_path"), path);
+    } else if (eq(path, "/v1/chat/completions") || listed(get(p, "chat_paths"), path)) {
+        dest = fallback(field(p, "default_path"), path);
+        Json *rule;
+        cJSON_ArrayForEach(rule, get(p, "routes")) if (starts(model, field(rule, "match"))) {
+            dest = field(rule, "path");
+            break;
+        }
+    }
+    size_t n = strlen(url);
+    if (n && url[n - 1] == '/')
+        n--;
+    if (n >= 3 && !memcmp(url + n - 3, "/v1", 3) && starts(dest, "/v1/"))
+        dest += 3;
+    if (!safe(dest) || strchr(dest, '\\'))
+        return "";
+    return fmt("%.*s%s%s", (int)n, url, *dest == '/' ? "" : "/", dest);
+}
+bool hop(const char *s) {
+    static const char *bad[] = {"connection",
+                                "upgrade",
+                                "transfer-encoding",
+                                "keep-alive",
+                                "proxy-authorization",
+                                "proxy-connection",
+                                "content-length",
+                                "host",
+                                "trailer",
+                                "te",
+                                "expect",
+                                NULL};
+    for (int i = 0; bad[i]; i++)
+        if (!strcasecmp(s, bad[i]))
+            return true;
+    return !strncasecmp(s, "sec-websocket-", 14);
+}
+void clear_headers(Req *r) { r->nheaders = 0; }
+void set_header(Req *r, const char *name, const char *v) {
+    if (!*name || strpbrk(name, " \r\n:\t") || hop(name) || (v && !safe(v)))
+        return;
+    int i = 0;
+    while (i < r->nheaders && strcasecmp(r->headers[i].name, name))
+        i++;
+    if (!v) {
+        if (i < r->nheaders)
+            r->headers[i] = r->headers[--r->nheaders];
+        return;
+    }
+    if (i >= 128)
+        return;
+    if (i == r->nheaders)
+        r->nheaders++;
+    r->headers[i] = (Header){name, v};
+}
+static const char *interpolate(Req *r, const char *s, bool inbound) {
+    if (!strchr(s, '{'))
+        return s;
+    Buf out = {0};
+    const char *k;
+    while ((k = strchr(s, '{'))) {
+        append(&out, s, (size_t)(k - s));
+        if (starts(k, "{session_id}")) {
+            adds(&out, r->sid);
+            s = k + 12;
+        } else if (inbound && starts(k, "{{inbound:") && strstr(k + 10, "}}")) {
+            const char *end = strstr(k + 10, "}}");
+            adds(&out, header(r, copy_n(k + 10, (size_t)(end - k - 10))));
+            s = end + 2;
+        } else {
+            adds(&out, "{");
+            s = k + 1;
+        }
+    }
+    adds(&out, s);
+    return out.data;
+}
+static const char *session(Req *r, const char *sh) {
+    const char *fixed = *sh ? header(r, sh) : "";
+    if (*fixed)
+        return fixed;
+    const char *seed = header(r, fallback(field(r->cfg, "session_seed_header"), "x-session-seed"));
+    if (!*seed && r->len && !r->scoped) {
+        static const char *keys[] = {"prompt_cache_key", "session_id", "user", NULL};
+        for (int i = 0; !*seed && keys[i]; i++)
+            seed = span_string(member_span(r->body, r->len, keys[i]));
+        if (!*seed) {
+            Span msgs = member_span(r->body, r->len, "messages");
+            if (!msgs.start)
+                msgs = member_span(r->body, r->len, "input");
+            if (!msgs.start && r->body[0] == '[')
+                msgs = (Span){r->body, r->body + r->len};
+            if (msgs.start && *msgs.start == '[') {
+                const char *start = ws_skip(msgs.start + 1, msgs.end), *end = value_end(start, msgs.end);
+                if (end)
+                    seed = copy_n(start, (size_t)(end - start));
+            }
+        }
+    }
+    return fmt("ses_%.26s",
+               sha(fmt("%s:%s:%s", r->client, r->name, fallback(seed, r->in->remote_addr))));
+}
+void prepare(Req *r, Json *p, bool protect) {
+    Json *fp = get(p, "fp"), *h;
+    r->p = p;
+    r->name = field(p, "name");
+    r->http1 = flag(p, "http1_only", false);
+    r->proxy = field(p, "proxy_url");
+    r->bypass = fallback(field(p, "proxy_no_proxy"), field(p, "no_proxy"));
+    const char *sh = field(p, "session_header");
+    r->sid = (*sh || fp || r->upgrade || *field(p, "ws_path") || *field(p, "ws_base_url") ||
+              get(p, "header_template"))
+                 ? session(r, sh)
+                 : "";
+    clear_headers(r);
+    for (int i = 0; i < r->in->num_headers; i++) {
+        const struct mg_header *in = &r->in->http_headers[i];
+        const char *k = in->name;
+        if (!strcasecmp(k, "authorization") || !strcasecmp(k, "x-api-key") ||
+            !strcasecmp(k, "api-key") || !strcasecmp(k, "cookie") || !strcasecmp(k, "accept-encoding") ||
+            !strncasecmp(k, "x-pulse-", 8) || !strcasecmp(k, "forwarded") ||
+            !strncasecmp(k, "x-forwarded-", 12))
+            continue;
+        set_header(r, k, in->value);
+    }
+    cJSON_ArrayForEach(h, get(p, "strip_headers")) set_header(r, str(h), NULL);
+    const char *key = field(p, "api_key");
+    if (!*field(p, "auth") && flag(p, "forward_client_auth", !protect && !*key && !fp)) {
+        if (*header(r, "authorization"))
+            set_header(r, "authorization", header(r, "authorization"));
+        if (*header(r, "x-api-key"))
+            set_header(r, "x-api-key", header(r, "x-api-key"));
+    }
+    cJSON_ArrayForEach(h, get(p, "header_map")) if (h->string && *header(r, h->string))
+        set_header(r, str(h), header(r, h->string));
+    if (eq(field(p, "protocol"), "anthropic"))
+        set_header(r, "anthropic-version", "2023-06-01");
+    Json *levels[] = {fp, p};
+    for (int j = 0; j < 2; j++)
+        cJSON_ArrayForEach(h, get(levels[j], "static_headers")) if (h->string)
+            set_header(r, h->string, interpolate(r, str(h), false));
+    cJSON_ArrayForEach(h, get(p, "header_template")) if (h->string)
+        set_header(r, h->string, interpolate(r, str(h), true));
+    if (*field(fp, "user_agent"))
+        set_header(r, "User-Agent", field(fp, "user_agent"));
+    if (*key) {
+        const char *prefix = cJSON_IsString(get(p, "auth_prefix")) ? field(p, "auth_prefix") : "Bearer ";
+        set_header(r, fallback(field(p, "auth_header"), "authorization"), fmt("%s%s", prefix, key));
+    }
+    if (*sh)
+        set_header(r, sh, r->sid);
+    cJSON_ArrayForEach(h, get(fp, "session_headers")) set_header(r, str(h), r->sid);
+}
+
+typedef struct Catalog {
+    Buf rows;
+    const char **seen;
+    unsigned count;
+} Catalog;
+static void catalog_item(Catalog *cat, const char *id, const char *owner, const char *filter) {
+    if (!*id || cat->count >= 16384 || cat->rows.len > 16 * 1024 * 1024)
+        return;
+    if (starts(filter, "ends_with:") && !ends(id, filter + 10))
+        return;
+    if (starts(filter, "contains:") && !strstr(id, filter + 9))
+        return;
+    unsigned ix = 0;
+    for (const unsigned char *s = (const unsigned char *)id; *s; s++)
+        ix = (ix * 33u + *s) & 32767;
+    while (cat->seen[ix]) {
+        if (eq(cat->seen[ix], id))
+            return;
+        ix = (ix + 1) & 32767;
+    }
+    cat->seen[ix] = id;
+    addf(&cat->rows, "%s{\"id\":%s,\"object\":\"model\",\"created\":0,\"owned_by\":%s}",
+         cat->count++ ? "," : "", quote(id), quote(owner));
+}
+static bool oauth_kind(Json *p) {
+    const char *a = field(p, "auth");
+    return eq(a, "openai") || eq(a, "agy");
+}
+static void catalog(Req *r) {
+    Catalog cat = {0};
+    cat.seen = alloc_mem(32768 * sizeof(char *));
+    memset(cat.seen, 0, 32768 * sizeof(char *));
+    Json *it, *p;
+    if (!r->scoped) {
+        cJSON_ArrayForEach(it, get(r->cfg, "model_aliases")) if (it->string)
+            catalog_item(&cat, it->string, "pulse", "");
+        cJSON_ArrayForEach(it, get(r->cfg, "models_publish")) catalog_item(&cat, str(it), "pulse", "");
+    }
+    if (!cat.count || flag(r->cfg, "models_include_upstream", false)) {
+        cJSON_ArrayForEach(p, get(r->cfg, "providers")) {
+            if (flag(p, "disabled", false) || (r->scoped && r->p != p))
+                continue;
+            const char *name = field(p, "name"), *filter = field(p, "models_filter");
+            Json *items = get(p, "models");
+            if (!cJSON_GetArraySize(items) && oauth_kind(p))
+                items = oauth_models(field(p, "auth"), name);
+            else if (!cJSON_GetArraySize(items) && !starts(field(p, "base_url"), "demo://")) {
+                Req probe = *r;
+                prepare(&probe, p, r->snap->count > 0);
+                probe.url = url_for(p, fallback(field(p, "models_upstream"), "/v1/models"), "", false);
+                if (http_send(&probe, "", 0, 1) == 200)
+                    items = get(parse_n(probe.response.data, probe.response.len), "data");
+                cJSON_ArrayForEach(it, items) catalog_item(&cat, field(it, "id"), name, filter);
+                continue;
+            }
+            cJSON_ArrayForEach(it, items) catalog_item(&cat, str(it), name, filter);
+        }
+    }
+    json(r, 200, fmt("{\"object\":\"list\",\"data\":[%s]}", cat.rows.data ? cat.rows.data : ""));
+}
+static void demo(Req *r) {
+    const char *message = fmt("Pulse · %s / %s 连接成功。此响应由本地演示上游生成。", r->name, r->model);
+    const char *usage = fmt("{\"prompt_tokens\":%zu,\"completion_tokens\":%zu,\"prompt_tokens_details\":"
+                            "{\"cached_tokens\":0}}",
+                            r->len / 4 + 1, strlen(message) / 4);
+    const char *result = fmt("{\"id\":\"chatcmpl-local\",\"object\":\"chat.completion\",\"model\":%s,"
+                             "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":"
+                             "%s},\"finish_reason\":\"stop\"}],\"usage\":%s}",
+                             quote(r->model), quote(message), usage);
+    if (flag(parse_n(r->body, r->len), "stream", false)) {
+        const char *out =
+            fmt("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%s}}],\"usage\":%s}\n\ndata: "
+                "[DONE]\n\n",
+                quote(message), usage);
+        chunk(r, 200, "text/event-stream", out, strlen(out));
+    } else
+        json(r, 200, result);
+    if (r->stats)
+        observe(r, 200, "DEMO", result);
+}
+void forward_request(Req *r) {
+    r->scoped = starts(r->path, "/p/") || starts(r->path, "/providers/");
+    bool inspect = !r->scoped && r->len <= num(r->cfg, "max_rewrite_bytes", 8388608);
+    Span slot = inspect ? member_span(r->body, r->len, "model") : (Span){0};
+    const char *original = span_string(slot);
+    Json *p = select_route(r, original);
+    if (!p) {
+        error_reply(r, 404, "Unknown provider or unpublished model");
+        return;
+    }
+    r->p = p;
+    r->name = field(p, "name");
+    if (flag(p, "disabled", false)) {
+        error_reply(r, 503, "Provider disabled");
+        return;
+    }
+    if (eq(r->path, "/v1/models") || eq(r->path, "/models") || listed(get(p, "models_paths"), r->path)) {
+        catalog(r);
+        return;
+    }
+    if (starts(field(p, "base_url"), "demo://")) {
+        if (r->upgrade)
+            error_reply(r, 426, "Demo uses HTTP");
+        else
+            demo(r);
+        return;
+    }
+    const char *protocol = field(p, "protocol");
+    bool adapt = oauth_kind(p) || (eq(protocol, "anthropic") && !eq(r->path, "/v1/messages"));
+    prepare(r, p, adapt || r->snap->count != 0);
+    if (adapt) {
+        if (r->upgrade) {
+            error_reply(r, 426, "This protocol requires HTTP");
+            return;
+        }
+        if (oauth_kind(p) && !oauth_prepare(r)) {
+            error_reply(r, 503, "Provider login required");
+            return;
+        }
+        int status = adapter(r);
+        if (r->stats)
+            observe(r, status, r->sse ? "SSE" : "HTTP", r->tail.data);
+        return;
+    }
+    bool supports_ws = *field(p, "ws_base_url") || *field(p, "ws_path");
+    bool ws = r->upgrade || (flag(r->cfg, "ws_http_bridge", false) && supports_ws &&
+                             ends(r->path, "/responses") && inspect && r->len);
+    r->url = url_for(p, r->path, r->model, ws);
+    if (!*r->url) {
+        error_reply(r, 400, "Invalid destination");
+        return;
+    }
+    if (r->in->query_string && *r->in->query_string)
+        r->url = fmt("%s?%s", r->url, r->in->query_string);
+    if (ws && !*header(r, "openai-beta"))
+        set_header(r, "openai-beta", "responses_websockets=2026-02-06");
+    if (r->upgrade) {
+        if (!supports_ws)
+            error_reply(r, 426, "WebSocket not enabled");
+        else
+            ws_upgrade(r);
+        return;
+    }
+    bool replace = slot.start && !eq(original, r->model);
+    Json *tools = get(get(p, "fp"), "tools");
+    const char *body = r->body;
+    size_t n = r->len;
+    if (inspect && cJSON_GetArraySize(tools)) {
+        Json *doc = parse_n(body, n);
+        if (cJSON_IsObject(doc)) {
+            set_str(doc, "model", r->model);
+            put(doc, "tools", clone_json(tools));
+            body = dump(doc);
+            n = strlen(body);
+        }
+    }
+    if (body == r->body && replace) {
+        const char *id = quote(r->model);
+        size_t prefix = (size_t)(slot.start - body), suffix = (size_t)(body + n - slot.end),
+               mid = strlen(id);
+        /* Use three borrowed slices for HTTP. Only the WS bridge needs a contiguous document. */
+        if (!ws) {
+            r->parts[0] = (Span){body, slot.start};
+            r->parts[1] = (Span){id, id + mid};
+            r->parts[2] = (Span){slot.end, body + n};
+        } else {
+            n = prefix + mid + suffix;
+            char *copy = alloc_mem(n + 1);
+            memcpy(copy, body, prefix);
+            memcpy(copy + prefix, id, mid);
+            memcpy(copy + prefix + mid, slot.end, suffix);
+            copy[n] = 0;
+            body = copy;
+        }
+    }
+    int status = ws ? ws_bridge(r, body, n, replace) : http_send(r, body, n, inspect ? 2 : 0);
+    if (r->stats)
+        observe(r, status, ws ? "WS→HTTP" : r->sse ? "SSE" : "HTTP", r->tail.data);
+}

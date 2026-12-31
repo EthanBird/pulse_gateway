@@ -1,4 +1,4 @@
-"""Python 3.12+. Run from any directory. No node or Rust toolchain required."""
+"""Build the C11 gateway and its freestanding wasm32 module."""
 
 import os, sys, tarfile, subprocess, hashlib, urllib.request, shutil
 from tools import civet
@@ -6,7 +6,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 os.chdir(root)
-os.environ.setdefault("BLOOD_CPU", "generic")
+
 out = Path("build")
 out.mkdir(exist_ok=True)
 url = "https://codeload.github.com/civetweb/civetweb/tar.gz/refs/tags/v1.16"
@@ -37,80 +37,31 @@ if not (out / "civetweb-1.16/src/civetweb.c").exists():
 
 civet.prepare(out / "civetweb-1.16/src")
 
-# Keep the OAuth transport self-contained on all four release targets.
-json_header = out / "pulse_json.hpp"
-if not json_header.exists():
-    urllib.request.urlretrieve(
-        "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp",
-        json_header,
-    )
-if hashlib.sha256(json_header.read_bytes()).hexdigest() != "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63":
-    sys.exit("nlohmann/json header checksum failed")
+# Pin the C JSON implementation and make its parse error cursor thread-local.
+deps = out / "cdeps"
+deps.mkdir(exist_ok=True)
+archive = deps / "cjson.tgz"
+if not archive.exists():
+    urllib.request.urlretrieve("https://codeload.github.com/DaveGamble/cJSON/tar.gz/refs/tags/v1.7.19", archive)
+if hashlib.sha256(archive.read_bytes()).hexdigest() != "7fa616e3046edfa7a28a32d5f9eacfd23f92900fe1f8ccd988c1662f30454562":
+    sys.exit("cJSON checksum failed")
+with tarfile.open(archive) as tar:
+    for name in ("cJSON.c","cJSON.h"):
+        data=tar.extractfile("cJSON-1.7.19/"+name).read()
+        if name=="cJSON.c":
+            assert data.count(b"static error global_error")==1
+            data = data.replace(b"static error global_error",b"#ifdef _MSC_VER\n#define JSON_TLS __declspec(thread)\n#else\n#define JSON_TLS _Thread_local\n#endif\nstatic JSON_TLS error global_error")
+        dest=deps/name
+        if not dest.exists() or dest.read_bytes()!=data:
+            dest.write_bytes(data)
 
+def run(*args):
+    subprocess.run(args, cwd=root, check=True)
 
-def run(*args, cwd=root):
-    subprocess.run(args, cwd=cwd, check=True)
-
-
-if "--assets" not in sys.argv:
-    run(
-        "blood",
-        "build",
-        "--target",
-        "wasm32-unknown-unknown",
-        "--emit",
-        "cdylib",
-        "--release",
-        "-o",
-        "../build/flow.wasm",
-        cwd="graphics",
-    )
-    mode = ["--dev"] if "--dev" in sys.argv else ["--release", "--opt", "3", "--lto", "full"]
-    if os.name == "nt":
-        run(
-            "blood",
-            "build",
-            "--emit",
-            "cdylib",
-            "--emit-header",
-            "build/gateway.h",
-            *mode,
-            "-o",
-            "build/gateway.dll",
-        )
-        (out / "imports.def").write_text("""LIBRARY gateway.dll
-EXPORTS
-  pulse_load
-  pulse_handle
-  pulse_snapshot
-  pulse_transform
-  pulse_should_fold
-  pulse_release
-  pulse_relay
-  blood_thread_enter
-  blood_thread_leave
-  blood_last_trap_code
-""")
-        run(
-            "lib.exe",
-            "/nologo",
-            "/machine:x64",
-            "/def:build/imports.def",
-            "/out:build/pulse_imports.lib",
-        )
-    else:
-        run(
-            "blood",
-            "build",
-            "--emit",
-            "staticlib",
-            "--emit-header",
-            "build/gateway.h",
-            *mode,
-            "-o",
-            "build/gateway.a",
-        )
-
+run(os.environ.get("WASM_CC","clang"),"--target=wasm32-unknown-unknown","-O3","-ffreestanding",
+    "-c","graphics/visual.c","-o","build/visual.o")
+run(os.environ.get("WASM_LD","wasm-ld"),"--no-entry","--strip-all","--export=pulse_bins","--export=pulse_curve",
+    "--export=pulse_rows","--export=pulse_output","build/visual.o","-o","build/flow.wasm")
 mime = {
     "js": "text/javascript",
     "html": "text/html; charset=utf-8",
@@ -139,7 +90,7 @@ with open(out / "assets.h", "w", encoding="utf-8") as f:
             print(",".join(map(str, b[i : i + 64])) + ",", file=f)
         print("};", file=f)
         entries.append('{"%s","%s",%s,%s}' % (name, mime[ext], symbol, len(b)))
-    print("static const Asset assets[]={" + ",\n".join(entries) + "};", file=f)
+    print("static const struct Asset assets[]={" + ",\n".join(entries) + "};", file=f)
 if "--core-only" in sys.argv:
     sys.exit(0)
 run(

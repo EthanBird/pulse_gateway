@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   matrix:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pure-c'
     runs-on: ubuntu-24.04
     outputs:
       targets: ${{ steps.select.outputs.targets }}
@@ -39,7 +40,6 @@ jobs:
         target: ${{ fromJSON(needs.matrix.outputs.targets) }}
     env:
       PYTHONUTF8: '1'
-      BLOOD_CPU: generic
       MACOSX_DEPLOYMENT_TARGET: '15.0'
     steps:
       - uses: actions/checkout@v4
@@ -48,12 +48,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install pinned compiler and test dependencies
-        run: |
-          python tools/ci_blood.py ${{ matrix.target.key }}
-          python -m pip install -r tests/requirements.txt
+      - name: Install test dependencies
+        run: python -m pip install -r tests/requirements.txt
       - if: runner.os != 'Windows'
-        name: Compile native Blood core and WebAssembly
+        name: Prepare pinned C dependencies and compile WebAssembly
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
             brew list --versions llvm >/dev/null || brew install llvm
@@ -64,7 +62,8 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y clang lld
           fi
-          blood --version
+          clang --version
+          wasm-ld --version
           python build.py --core-only
           curl -fsSL --retry 3 https://curl.se/download/curl-8.24.0.tar.gz -o build/curl.tar.gz
           echo "879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4  build/curl.tar.gz" | shasum -a 256 -c -
@@ -82,7 +81,7 @@ jobs:
           key: vcpkg-pulse-x64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: vcpkg-pulse-x64-
       - if: runner.os == 'Windows'
-        name: Build Windows EXE and Blood DLL
+        name: Build Windows x64 C11 executable and isolated OAuth fixture
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -91,21 +90,32 @@ jobs:
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
-          blood --version
+          clang --version
+          wasm-ld --version
           vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
           python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build/native --config Release --target pulse_identity_fixture --parallel 2
+          if (Test-Path build/gateway.dll) { throw "Unexpected legacy DLL" }
           mkdir build/notices
           Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/*/copyright" | ForEach-Object {
             Copy-Item $_.FullName ("build/notices/" + $_.Directory.Name + ".txt")
           }
+      - name: Verify production binary excludes identity fixture routing
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          binary = Path("build/pulse.exe" if os.name == "nt" else "build/pulse")
+          if b"PULSE_TEST_PORT" in binary.read_bytes():
+              raise SystemExit("Production binary includes test identity routing")
+          PY
       - if: runner.os == 'Windows'
         name: Verify Windows desktop OAuth and the embedded admin console
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          python -c "from pathlib import Path; assert b'PULSE_TEST_PORT' not in Path('build/pulse.exe').read_bytes()"
           python tests/oauth.py --exe build/pulse_identity_fixture.exe
           python -m playwright install chromium
           python tests/desktop_login.py build/pulse_identity_fixture.exe

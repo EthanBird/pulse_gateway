@@ -73,6 +73,11 @@ with tempfile.TemporaryDirectory(dir=ROOT / "build") as td:
                         "http_bridge_check", http, "deepseek-v4.1-flash", "gw-test-key"
                     )
                 else:
+                    # The upstream mock names captures by id(ws), which is not
+                    # monotonic. Keep previous bridge handshakes out of the
+                    # relay client's lexicographic "last handshake" lookup.
+                    for old in (folder / "_capture").glob("handshake_*.json"):
+                        old.rename(folder / ("bridge_" + old.name))
                     check("relay_client", ws, "gw-test-key", "up-test-key", "40")
                     check("per_turn_check", http)
                     check("incremental_check", ws)

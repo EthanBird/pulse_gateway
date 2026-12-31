@@ -205,7 +205,7 @@ function shell() {
     I('radio') +
     '网关实例<span class="dot end"></span></div><div class="mono">localhost:' +
     (cfg.port || 8126) +
-    '</div></div><div class="version"><strong>Pulse v0.2.1</strong><span class="end">Blood</span>' +
+    '</div></div><div class="version"><strong>Pulse v0.3.0</strong><span class="end">C11</span>' +
     I('zap', 'tiny') +
     '</div></div>'
   $('#bar').innerHTML =
@@ -768,7 +768,7 @@ function settings() {
     state.health.uptime +
     ' 秒</span><b>WebSocket 桥接</b><span>' +
     (cfg.ws_http_bridge ? '已开启' : '已关闭') +
-    '</span><b>图形引擎</b><span>Blood 0.0.28 · WebAssembly</span><b>累计请求</b><span>' +
+    '</span><b>图形引擎</b><span>C11 · WebAssembly</span><b>累计请求</b><span>' +
     fmt(state.stats.requests) +
     '</span><b>缓存命中 Token</b><span>' +
     fmt(state.stats.cached) +
@@ -1182,8 +1182,8 @@ async function start() {
   const buffer = await (await fetch('/flow.wasm')).arrayBuffer()
   wasm = (await WebAssembly.instantiate(buffer)).instance.exports
   wasm.__wasm_call_ctors?.()
-  inPtr = wasm.blood_alloc(230400, 16)
-  outPtr = wasm.blood_alloc(1920, 16)
+  inPtr = wasm.pulse_rows()
+  outPtr = wasm.pulse_output()
   await refresh(true)
 }
 start().catch((e) => {

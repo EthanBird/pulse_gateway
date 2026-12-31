@@ -1,4 +1,0 @@
-Package {
-    name: "visual"
-    ffi: Ffi { symbols: ["pulse_*"] }
-}

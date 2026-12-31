@@ -2,7 +2,7 @@
 # Called after python build.py --core-only, in Alpine or on Apple Silicon.
 set -eu
 if [ "$(uname -s)" = Linux ]; then
-    apk add --no-cache g++ make cmake openssl-dev openssl-libs-static nghttp2-dev nghttp2-static musl-dev linux-headers pkgconf
+    apk add --no-cache gcc make cmake openssl-dev openssl-libs-static nghttp2-dev nghttp2-static musl-dev linux-headers pkgconf
     ssl=/usr
     tls=/etc/ssl/certs/ca-certificates.crt
     link="-static -Wl,-z,stack-size=4194304 -s -lnghttp2"
@@ -25,13 +25,13 @@ cmake -S "$curl_dir" -B "$curl_dir/release" -DCMAKE_BUILD_TYPE=Release \
     -DCURL_CA_PATH=/etc/ssl/certs
 cmake --build "$curl_dir/release" --parallel 3
 civet=build/civetweb-1.16
-cc -O2 -DUSE_WEBSOCKET -DNO_SSL -DNO_CGI -DNO_FILES -DNO_CACHING -DUSE_IPV6 \
-    -DUSE_STACK_SIZE=4194304 -I"$civet/include" -c "$civet/src/pulse_civet.c" -o build/civet.o
-c++ -O2 -std=c++17 -pthread -Ibuild -I"$civet/include" -I"$curl_dir/include" \
-    -I"$ssl/include" -c native/host.cpp -o build/pulse-host.o
-c++ -o build/pulse build/pulse-host.o build/civet.o build/gateway.a \
+cc -std=gnu11 -O3 -flto -DNDEBUG -pthread \
+    -DNO_SSL -DNO_CGI -DNO_FILES -DNO_CACHING -DUSE_IPV6 \
+    -DUSE_STACK_SIZE=4194304 -DCJSON_NESTING_LIMIT=96 \
+    -Ibuild -Ibuild/cdeps -I"$civet/include" -I"$curl_dir/include" -I"$ssl/include" \
+    native/*.c build/cdeps/cJSON.c "$civet/src/pulse_civet.c" \
     "$curl_dir/release/lib/libcurl.a" "$ssl/lib/libssl.a" "$ssl/lib/libcrypto.a" \
-    $link -lm -ldl -pthread
+    $link -lm -ldl -o build/pulse
 if [ "$(uname -s)" = Darwin ]; then
     otool -L build/pulse
     if otool -L build/pulse | grep -E '/opt/homebrew|/usr/local|@rpath'; then exit 1; fi

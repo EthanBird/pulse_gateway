@@ -144,3 +144,16 @@ void pulse_finish_request(struct mg_connection *conn, int console) {
          conn->content_len > (int64_t)conn->data_len - conn->request_len))
         mg_disable_connection_keep_alive(conn);
 }
+
+/* Upgrade ownership transfers to the relay exactly once. The HTTP worker
+ * releases its request buffer but must never shutdown the transferred fd. */
+size_t pulse_upgrade_tail(struct mg_connection *c, const char **data) {
+    *data=c->buf+c->request_len;
+    return c->data_len>c->request_len ? (size_t)(c->data_len-c->request_len) : 0;
+}
+intptr_t pulse_detach(struct mg_connection *c) {
+    SOCKET fd=c->client.sock;
+    c->client.sock=INVALID_SOCKET;
+    c->must_close=1;
+    return (intptr_t)fd;
+}
