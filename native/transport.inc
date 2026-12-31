@@ -34,7 +34,7 @@ static size_t on_header(char *b, size_t size, size_t count, void *) {
         auto a = line.find(' ');
         r.status = a == S::npos ? 502 : atoi(line.c_str() + a + 1);
         r.extra.clear();
-        r.sse = false;
+        r.fold = r.sse = false;
         r.mime = "application/octet-stream";
     } else if (auto i = line.find(':'); i != S::npos) {
         auto k = lower(line.substr(0, i)), v = trim(line.substr(i + 1));
@@ -43,6 +43,7 @@ static size_t on_header(char *b, size_t size, size_t count, void *) {
         if (k == "content-type") {
             r.mime = v;
             r.sse = lower(v).find("text/event-stream") != S::npos;
+            r.fold = r.sse && r.mode == 2 && pulse_should_fold(PASS(r.request_body));
         } else if (!hop(k) && k != "set-cookie" && k != "cache-control" &&
                    k.rfind("access-control-", 0) != 0 && r.extra.size() < 32768)
             r.extra += k + ": " + v + "\r\n";
@@ -64,7 +65,7 @@ static size_t on_data(char *b, size_t size, size_t count, void *) {
             r.tail.append(b, n);
         }
     }
-    if (r.mode == 1 || (r.mode == 2 && r.sse)) {
+    if (r.mode == 1 || r.fold) {
         if (r.buffer.size() + n > 16 * 1024 * 1024)
             return 0;
         r.buffer.append(b, n);
@@ -96,12 +97,46 @@ static size_t upload_chunk(char *b, size_t sz, size_t n, void *) {
     int got = mg_read(req->c, b, sz * n);
     return got < 0 ? CURL_READFUNC_ABORT : size_t(got);
 }
-HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
+// The Blood caller owns all three slices through curl_easy_perform. Keep
+// the body rewindable for stale-connection retries. Never concatenate it.
+struct UploadParts {
+    string_view pieces[3];
+    size_t offset = 0;
+    size_t length() const {
+        return pieces[0].size() + pieces[1].size() + pieces[2].size();
+    }
+    static size_t read(char *dst, size_t width, size_t count, void *arg) {
+        auto &body = *static_cast<UploadParts *>(arg);
+        size_t skip = body.offset, written = 0, capacity = width * count;
+        for (auto part : body.pieces) {
+            if (skip >= part.size()) {
+                skip -= part.size();
+                continue;
+            }
+            size_t n = min(part.size() - skip, capacity - written);
+            memcpy(dst + written, part.data() + skip, n);
+            written += n;
+            if (written == capacity)
+                break;
+            skip = 0;
+        }
+        body.offset += written;
+        return written;
+    }
+    static int seek(void *arg, curl_off_t position, int origin) {
+        auto &body = *static_cast<UploadParts *>(arg);
+        if (origin != SEEK_SET || position < 0 || uint64_t(position) > body.length())
+            return CURL_SEEKFUNC_CANTSEEK;
+        body.offset = size_t(position);
+        return CURL_SEEKFUNC_OK;
+    }
+};
+static u64 send_http(u64 mode, SLICE(url), SLICE(payload), UploadParts *parts) {
     auto &r = *req;
     r.mode = mode;
     r.buffer.clear();
     r.status = 0;
-    r.sse = false;
+    r.fold = r.sse = false;
     if (!client)
         client.reset(curl_easy_init());
     CURL *h = client.get();
@@ -122,7 +157,14 @@ HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
     const char *resident = r.upload && mode != 1 && method == "POST" && r.headers.count("content-type")
                                ? pulse_borrow_body(r.c, r.in->content_length)
                                : nullptr;
-    if (resident) {
+    if (parts) {
+        curl_easy_setopt(h, CURLOPT_POST, 1L);
+        curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)parts->length());
+        curl_easy_setopt(h, CURLOPT_READFUNCTION, UploadParts::read);
+        curl_easy_setopt(h, CURLOPT_READDATA, parts);
+        curl_easy_setopt(h, CURLOPT_SEEKFUNCTION, UploadParts::seek);
+        curl_easy_setopt(h, CURLOPT_SEEKDATA, parts);
+    } else if (resident) {
         curl_easy_setopt(h, CURLOPT_POSTFIELDS, resident);
         curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)r.in->content_length);
     } else if (r.upload && mode != 1) {
@@ -134,7 +176,7 @@ HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
         curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)payload_len);
     }
     curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, method.c_str());
-    r.uploaded = r.upload ? r.in->content_length : payload_len;
+    r.uploaded = parts ? parts->length() : r.upload ? r.in->content_length : payload_len;
     auto result = curl_easy_perform(h);
     curl_off_t head_length = -1;
     if (method == "HEAD")
@@ -152,12 +194,21 @@ HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
         }
         return 502;
     }
-    if (mode != 1 && !r.sent && !(mode == 2 && r.sse)) {
+    if (mode != 1 && !r.sent && !r.fold) {
         auto len = head_length >= 0 ? head_length : static_cast<curl_off_t>(r.buffer.size());
         if (!r.begin(r.status, r.mime, len, r.buffer.data()))
             return 502;
     }
     return r.status;
+}
+
+HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
+    return send_http(mode, url_ptr, url_len, payload_ptr, payload_len, nullptr);
+}
+HOST_API u64 pg_http_parts(u64 mode, SLICE(url), SLICE(prefix), SLICE(model), SLICE(suffix)) {
+    UploadParts parts{{string_view(prefix_ptr, prefix_len), string_view(model_ptr, model_len),
+                       string_view(suffix_ptr, suffix_len)}};
+    return send_http(mode, url_ptr, url_len, nullptr, 0, &parts);
 }
 
 static mutex pool_lock;

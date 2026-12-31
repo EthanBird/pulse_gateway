@@ -84,7 +84,6 @@ static int pulse_next_request(struct mg_connection *conn) {
             int option = conn->handled_requests ? KEEP_ALIVE_TIMEOUT : REQUEST_TIMEOUT;
             conn->client.pulse_until = now + (uint64_t)atoi(ctx->dd.config[option]);
         }
-        if (now >= conn->client.pulse_until) return 0;
         /* Accepted sockets are nonblocking. Read once before polling: a queued
          * request is normally already readable. CivetWeb still parses headers,
          * validates Content-Length and consumes the body in the usual way. */
@@ -94,6 +93,9 @@ static int pulse_next_request(struct mg_connection *conn) {
             return 1;
         }
         if (n == 0 || !ERROR_TRY_AGAIN(ERRNO)) return 0;
+        /* A queued request can already be readable after other clients
+         * occupied all workers. Only time out a genuinely idle socket. */
+        if (now >= conn->client.pulse_until) return 0;
         /* Probe a bounded batch before sleeping. A pile of idle connections
          * must not cost one poll timeout per socket or cause a busy loop. */
         if (pulse_has_waiters(ctx) && scans < 8) {

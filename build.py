@@ -54,7 +54,7 @@ if "--assets" not in sys.argv:
         "../build/flow.wasm",
         cwd="graphics",
     )
-    mode = "--dev" if "--dev" in sys.argv else "--release"
+    mode = ["--dev"] if "--dev" in sys.argv else ["--release", "--opt", "3", "--lto", "full"]
     if os.name == "nt":
         run(
             "blood",
@@ -63,7 +63,7 @@ if "--assets" not in sys.argv:
             "cdylib",
             "--emit-header",
             "build/gateway.h",
-            mode,
+            *mode,
             "-o",
             "build/gateway.dll",
         )
@@ -72,6 +72,7 @@ EXPORTS
   pulse_load
   pulse_handle
   pulse_snapshot
+  pulse_should_fold
   pulse_release
   pulse_relay
   blood_thread_enter
@@ -93,7 +94,7 @@ EXPORTS
             "staticlib",
             "--emit-header",
             "build/gateway.h",
-            mode,
+            *mode,
             "-o",
             "build/gateway.a",
         )

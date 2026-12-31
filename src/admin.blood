@@ -110,7 +110,7 @@ fn edit(data: [u8]) needs { IO } {
     json(200,"{\"ok\":true,\"key\":${q(secret)}}")
 }
 fn stats_on(cfg: std.json.Value) -> bool {
-    let s = get(cfg,"stats")
+    let .Some(s) = cfg.get_view("stats") else { return false }
     s.is_object() && flag(s,"enabled",true)
 }
 fn admin(cfg: std.json.Value, path: str, method: str, body: [u8]) needs { IO } {

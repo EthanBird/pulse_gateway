@@ -9,19 +9,19 @@ shareable extern service IO {
     fn publish(raw: [u8], resolved: [u8], bind: [u8], reload: u64, save: bool) -> bool = "pg_publish"
     fn now() -> u64 = "pg_now"
     fn http(mode: u64, url: [u8], body: [u8]) -> u64 = "pg_http"
+    fn http_parts(mode: u64, url: [u8], prefix: [u8], model: [u8], suffix: [u8]) -> u64 = "pg_http_parts"
     fn count(code: u64, input: u64, output: u64, cached: u64, entry: [u8]) = "pg_count"
     fn socket(mode: u64, key: [u8], data: [u8]) -> bool = "pg_socket"
 }
 
 fn read(mode: u64, key: str) -> str needs { IO } {
-    let buf: Vec<u8> = Vec.filled(512, 0)
-    let n = IO.read(mode, key, mut buf.items.slice_mut(0, 512))
+    let buf: [u8; 256] = [0; 256]
+    let n = IO.read(mode, key, mut buf)
     if n == 0 || n > 67108864 { return "" }
-    if n > 512 {
-        buf = Vec.filled(n, 0)
-        if IO.read(mode, key, mut buf.items.slice_mut(0, n)) != n { return "" }
-    }
-    std.text.from_utf8_slice(buf[0..n]) ?? ""
+    if n <= 256 { return std.text.from_utf8_slice(buf[0..n]) ?? "" }
+    let large = std.bytes.Bytes.zeroed(n)
+    if IO.read(mode, key, mut large.slice_mut(0,n)) != n { return "" }
+    std.bytes.Bytes.into_str(move large) ?? ""
 }
 
 fn header(key: str) -> str needs { IO } { read(0, key) }

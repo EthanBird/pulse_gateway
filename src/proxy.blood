@@ -50,10 +50,23 @@ fn demo_reply(p: Pick, data: [u8], client: str, stats: bool) needs { IO } {
     } else { json(200,payload) }
     if stats { observe(p,client,200,"DEMO",payload) }
 }
+// Use the original request JSON even when we substituted the model or
+// injected tools. The host only asks when the upstream actually sent SSE.
+@export("pulse_should_fold")
+pub fn should_fold(data: [u8]) -> bool {
+    !(std.json.Cursor.new(data).bool_or("stream",true) ?? true)
+}
+struct ModelField { name: str, start: u64, end: u64 }
+fn model_field(data: [u8]) -> ModelField fails { std.json.Bad } {
+    let field = std.json.Cursor.new(data).field("model")?
+    let start = field.offset()
+    ModelField { name: field.as_str() ?? "", start, end: start + field.raw()?.len() }
+}
 fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: bool) needs { IO } {
     let inspect = !path.starts_with("/p/") && !path.starts_with("/providers/") && data.len() <= num(cfg,"max_rewrite_bytes",8388608)
-    let c = std.json.Cursor.new(data)
-    let model = if inspect { c.str_or("model","") ?? "" } else { "" }
+    let empty = ModelField { name: "", start: 0, end: 0 }
+    let slot = if inspect { model_field(data) ?? empty } else { empty }
+    let model = slot.name
     let route = pick(cfg,path,model,IO.now())
     let .Some(p) = provider(cfg,route.name) else { error(404,"Unknown provider or unpublished model"); return }
     if flag(p,"disabled",false) { error(503,"Provider disabled"); return }
@@ -82,11 +95,14 @@ fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: boo
         return
     }
     let edited: Vec<u8> = []
-    if route.model != model { edited = splice(data,"model",q(route.model)) ?? data.to_vec() }
+    let replace_model = route.model != model && slot.end > 0
     if inspect && key_count(fp,"tools")>0 {
         let obj = std.json.Value.parse_bytes(data) ?? .Null
         if obj.is_object() { edited = std.bytes.of_str(put(set_str(obj,"model",route.model),"tools",get(fp,"tools")).encode()) }
     }
+    // WebSocket continuations need one contiguous message. HTTP can pass
+    // borrowed slices directly to the synchronous libcurl upload callback.
+    if ws && replace_model && edited.is_empty() { edited = splice(data,"model",q(route.model)) ?? data.to_vec() }
     let body: [u8] = if edited.is_empty() { data } else { edited.view_of() }
     let status: u64 = 0
     let protocol = "HTTP"
@@ -94,13 +110,16 @@ fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: boo
         status = bridge(p,route,body,sid,client,model != route.model)
         protocol = "WS→HTTP"
     } else {
-        let fold = inspect && !(c.bool_or("stream",true) ?? true)
-        let mode: u64 = if fold { 2 } else { 0 }
+        let mode: u64 = if inspect { 2 } else { 0 }
         if stats { IO.set(5,"stats","") }
-        status = IO.http(mode,url_for(p,route.path,route.model,false),body)
-        if read(4,"sse") == "1" {
+        let url = url_for(p,route.path,route.model,false)
+        status = if replace_model && edited.is_empty() {
+            IO.http_parts(mode,url,data[0..slot.start],q(route.model),data[slot.end..data.len()])
+        } else { IO.http(mode,url,body) }
+        let stream = if inspect || stats { read(4,"sse") } else { "0" }
+        if stream != "0" {
             protocol = "SSE"
-            if fold {
+            if stream == "fold" {
                 let folded = fold_sse(read(5,"body"))
                 if folded.is_empty() { status = 502; error(502,"Incomplete upstream event stream") } else { json(status,folded) }
             }
@@ -150,4 +169,12 @@ fn dispatch(cfg: std.json.Value, path_bytes: [u8], data: [u8], upgrade: bool) ->
         forward(cfg,path,data,client,upgrade)
     } else { error(404,"Route not found") }
     1
+}
+
+test "SSE folding requires explicit top-level false" {
+    assert should_fold("{\"stream\":false}")
+    assert !should_fold("{\"opts\":{\"stream\":false},\"stream\":true}")
+    assert !should_fold("{\"stream\":null}")
+    assert !should_fold("{\"stream\":\"false\"}")
+    assert !should_fold("{}")
 }

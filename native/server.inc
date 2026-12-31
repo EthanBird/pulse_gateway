@@ -8,7 +8,9 @@ static u64 process(Request &r, const S &path, string_view data, bool upgrade) {
     }
     if (!handle_id)
         return 0;
+    r.request_body = data;
     auto ok = pulse_handle(handle_id, PASS(path), PASS(data), upgrade);
+    r.request_body = {};
     if (!ok) {
         pulse_release(handle_id);
         handle_id = 0;

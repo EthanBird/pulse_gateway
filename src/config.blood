@@ -39,11 +39,13 @@ fn normalize(raw: str) -> str needs { IO } {
     if ps.len() == 0 || ps.len() > 128 { return problem("expected 1 to 128 providers") }
     let ids: Vec<str> = []
     let providers: Vec<std.json.Value> = []
+    let index = std.json.object()
     for i in 0..ps.len() {
         let p = at(ps,i)
         let name = field(p,"name")
         if !valid_name(name) || ids.contains(name) { return problem("invalid or duplicate provider name") }
         ids.push(name.clone())
+        index.push(name,std.json.Value.from_u64(i))
         for k in ["static_headers","strip_headers","session_header","proxy_url","proxy_no_proxy","header_map","header_template","routes","default_path","chat_paths","models_paths","models_upstream","ws_incremental_models","fingerprint"] {
             if get(p,k).is_null() && !get(cfg,k).is_null() { p = put(p,k,get(cfg,k)) }
         }
@@ -67,6 +69,8 @@ fn normalize(raw: str) -> str needs { IO } {
     let def = or_default(field(cfg,"default_provider"),ids[0])
     if !ids.contains(def) { return problem("invalid default provider") }
     cfg = set_str(put(cfg,"providers",list(providers)),"default_provider",def)
+    // This derived index lives only in the runtime snapshot, never in saved settings.
+    if ps.len() > 1 { cfg = put(cfg,"_provider_index",index.finish()) }
     let routes = get(cfg,"model_routes")
     for i in 0..routes.len() {
         let r = at(routes,i)
@@ -124,6 +128,11 @@ pub fn load(data: [u8]) -> u64 {
     }
 }
 
+// The digest length is public. Blood compares every byte, with no per-key
+// string allocations or service calls.
+fn digest_matches(actual: str, expected: str) -> bool {
+    actual.len() == 64 && expected.len() == 64 && std.crypto.ct_eq_fixed(actual,expected)
+}
 fn identify(cfg: std.json.Value) -> str needs { IO } {
     let .Some(keys) = cfg.get_view("client_keys") else { return "anonymous" }
     if keys.len() == 0 { return "anonymous" }
@@ -133,7 +142,7 @@ fn identify(cfg: std.json.Value) -> str needs { IO } {
     let digest = sha(token)
     for i in 0..keys.len() {
         let .Some(k) = keys.at_view(i) else { continue }
-        if !IO.check(0,digest,field_view(k,"sha256")) { continue }
+        if !digest_matches(digest,field_view(k,"sha256")) { continue }
         let expiry = num(k,"expires",0)
         if expiry > 0 && expiry <= IO.now() { continue }
         if k.get_view("allow") is .Some(allowed) && allowed.len() > 0 {
@@ -144,7 +153,9 @@ fn identify(cfg: std.json.Value) -> str needs { IO } {
             } else { false }
             if !ok { continue }
         }
-        return or_default(field(k,"label"),"client-$i")
+        let label = field_view(k,"label")
+        if label.is_empty() { return "client-$i" }
+        return label.to_owned()
     }
     ""
 }
@@ -152,4 +163,10 @@ test "validation" {
     assert valid_name("us-east_1")
     assert !valid_name("test/provider")
     assert !valid_digest("secret")
+}
+test "authentication compares complete fixed-size digests" {
+    let a = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert digest_matches(a,a)
+    assert !digest_matches(a,"0") && !digest_matches("","")
+    assert !digest_matches(a,"f${a[1..64]}") && !digest_matches(a,"${a[0..63]}0")
 }

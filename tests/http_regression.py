@@ -115,6 +115,21 @@ async def exercise(port):
                 assert (await response(reader))[1] == expected
         print("PASS buffered and fragmented uploads, byte-preserving alias rewrite")
 
+        # Put the edit beyond the first upload buffer, with both a long suffix
+        # and a closing brace immediately after it. Only the first model changes.
+        pad = b"x" * (70 * 1024)
+        start = b'{\r\n "stream": false, "messages":[{"content":"tiny tiny ' + pad + b'"}],\n'
+        for field, suffix in (
+            (br'"mo\u0064el"', b', "model": "tiny", "tail":"' + pad + b'"}\n'),
+            (b'"model"', b'}\n'),
+        ):
+            prefix = start + field + b' :\t'
+            raw = prefix + b'"tiny"' + suffix
+            writer.write(request("/v1/chat/completions", data=raw))
+            _, body = await response(reader)
+            assert body == prefix + b'"expanded-model-v2"' + suffix, field
+        print("PASS longer late alias rewrite, escaped key and intact surrounding bytes")
+
         writer.write(request("/p/a/cut"))
         try:
             await response(reader)
@@ -157,7 +172,43 @@ async def exercise(port):
 
 
 async def suite():
+    entered, release = asyncio.Queue(), asyncio.Event()
+
+    async def hold(req):
+        entered.put_nowait(None)
+        await release.wait()
+        return web.Response(body=SHORT)
+
+    async def queued_request(port):
+        clients = []
+        try:
+            for _ in range(3):
+                clients.append(await asyncio.open_connection(HOST, port))
+            (reader, writer), *busy = clients
+            writer.write(request())
+            await response(reader)
+            for _, busy_writer in busy:
+                busy_writer.write(request("/p/a/hold"))
+            # Both workers must be inside the mock before we queue the request.
+            for _ in busy:
+                await entered.get()
+            writer.write(request(data=b"pending"))
+            await writer.drain()
+            await asyncio.sleep(3.25)  # exceed the 3 s keep-alive idle timeout
+            release.set()
+            for busy_reader, _ in busy:
+                await response(busy_reader)
+            _, body = await response(reader)
+            assert body == b"pending", body
+            print("PASS queued data survives a busy worker pool past the idle timeout")
+        finally:
+            release.set()
+            for _, writer in clients:
+                writer.close()
+            await asyncio.gather(*(w.wait_closed() for _, w in clients), return_exceptions=True)
+
     app = web.Application()
+    app.router.add_post("/hold", hold)
     app.router.add_route("*", "/{path:.*}", mock)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -173,7 +224,10 @@ async def suite():
                 for name in ("a", "b")
             ],
             client_keys=[dict(key=k, label=k) for k in ("one", "two")],
-            model_aliases={"fast": {"provider": "a", "model": "pro"}},
+            model_aliases={
+                "fast": {"provider": "a", "model": "pro"},
+                "tiny": {"provider": "a", "model": "expanded-model-v2"},
+            },
         )
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as td:
             path = Path(td) / "test.json"
@@ -194,6 +248,7 @@ async def suite():
                 else:
                     raise TimeoutError("Pulse did not listen")
                 await asyncio.wait_for(exercise(port), timeout=15)
+                await asyncio.wait_for(queued_request(port), timeout=15)
             finally:
                 proc.terminate()
                 try:

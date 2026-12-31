@@ -147,6 +147,8 @@ struct Request {
     S proxy, bypass, tail, buffer, extra, mime, msg;
     int status = 0;
     bool sent = false, chunked = false, sse = false, http1 = false, stats = false, upload = false;
+    string_view request_body; // borrowed only during pulse_handle
+    bool fold = false;
     int mode = 0;
     u64 uploaded = 0;
     int64_t first_us = -1;
@@ -536,7 +538,7 @@ HOST_API u64 pg_read(u64 mode, SLICE(key), char *dst, size_t cap) {
                 s = hex_bytes(b, 32);
         }
         if (k == "sse")
-            s = req->sse ? "1" : "0";
+            s = req->fold ? "fold" : req->sse ? "1" : "0";
     }
     if (mode == 5) {
         if (k == "stats" || k == "text")
