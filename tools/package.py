@@ -94,6 +94,28 @@ def package(target, source, dest, version):
     return archive
 
 
+def windows_update(archive):
+    """A flat overlay for existing installations. Never include user settings."""
+    target = archive.with_name(archive.stem + "-update.zip")
+    prefix = archive.stem + "/"
+    with zipfile.ZipFile(archive) as full, zipfile.ZipFile(
+        target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as out:
+        for entry in sorted(full.namelist()):
+            if not entry.startswith(prefix) or entry.endswith("/"):
+                continue
+            name = entry[len(prefix):]
+            if ".." in name.split("/") or name.startswith("/") or "\\" in name:
+                raise RuntimeError("Unexpected distribution path")
+            binary = "/" not in name and (name == "pulse.exe" or name.lower().endswith(".dll"))
+            if binary or name == "LICENSE" or name.startswith("licenses/"):
+                out.writestr(name, full.read(entry))
+    with zipfile.ZipFile(target) as check:
+        if "pulse.exe" not in check.namelist() or check.testzip():
+            raise RuntimeError("Invalid Windows update archive")
+    return target
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, default=root / "build/artifacts")
@@ -107,6 +129,9 @@ if __name__ == "__main__":
     files = [
         package(t, args.artifacts, args.output, version) for t in args.target or TARGETS
     ]
+    for archive in list(files):
+        if archive.name.endswith("-windows-x86_64.zip"):
+            files.append(windows_update(archive))
     with (args.output / "SHA256SUMS.txt").open(
         "w", encoding="ascii", newline="\n"
     ) as f:

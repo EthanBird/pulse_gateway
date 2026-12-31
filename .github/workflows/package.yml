@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       apple_id:
-        description: Native build run for Apple Silicon (may equal build_id)
+        description: Apple Silicon build ID, or defer while waiting for hosted runners
         type: string
         required: true
 permissions:
@@ -41,6 +41,10 @@ jobs:
           set -euo pipefail
           mkdir -p build/artifacts
           for target in linux-x86_64 linux-arm64 windows-x86_64 macos-arm64; do
+            if [[ "$target" == macos-arm64 && "$APPLE_RUN" == defer ]]; then
+              echo "Staging Linux and Windows while the Apple runner is unavailable."
+              continue
+            fi
             run="$BASE_RUN"
             if [[ "$target" == macos-arm64 ]]; then run="$APPLE_RUN"; fi
             [[ "$run" =~ ^[0-9]+$ ]]
@@ -68,14 +72,21 @@ jobs:
             echo "${digest#sha256:}  $zip" | sha256sum -c -
           done
       - id: package
-        name: Assemble four distributions and verify the checksum manifest
+        name: Assemble distributions and verify the checksum manifest
+        env:
+          APPLE_RUN: ${{ inputs.apple_id }}
         run: |
-          python tools/package.py
+          set -euo pipefail
+          targets=(linux-x86_64 linux-arm64 windows-x86_64)
+          if [[ "$APPLE_RUN" != defer ]]; then targets+=(macos-arm64); fi
+          args=()
+          for target in "${targets[@]}"; do args+=(--target "$target"); done
+          python tools/package.py "${args[@]}"
           version="v$(cat VERSION)"
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           cd build/dist
-          test "$(wc -l < SHA256SUMS.txt)" = 4
+          test "$(wc -l < SHA256SUMS.txt)" -eq "$((${#targets[@]}+1))"
           sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:

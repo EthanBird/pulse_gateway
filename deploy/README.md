@@ -2,6 +2,10 @@
 
 Pulse 源自 [zane-i/llm-gateway-rs](https://github.com/zane-i/llm-gateway-rs)。本页适用于 [GitHub Releases](https://github.com/EthanBird/pulse_gateway/releases) 中解压后的二进制包。v0.3.1 的 C11 网关内置 Web 管理台。直接运行发行包无需安装编译器或单独部署前端。
 
+## Windows 原地升级
+
+已有安装可用 `pulse-v0.3.1-windows-x86_64-update.zip`。校验 SHA-256 后停止 Pulse，备份原安装目录，将升级包内容解压到原来的 `pulse.exe` 所在目录，再用原 Windows 账号启动。升级包只有程序、配套 DLL 和许可证，不含 `config.json`、示例配置和凭据。首次安装请使用完整包。
+
 ## 本地体验
 
 选择与系统和 CPU 匹配的文件。Linux 上 `uname -m` 的 `aarch64` 对应 arm64。下载同一版本的 `SHA256SUMS.txt`，按下表计算文件摘要，与清单对应行核对后解压到新目录。
