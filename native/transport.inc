@@ -44,11 +44,60 @@ static size_t on_header(char *b, size_t size, size_t count, void *) {
             r.mime = v;
             r.sse = lower(v).find("text/event-stream") != S::npos;
             r.fold = r.sse && r.mode == 2 && pulse_should_fold(PASS(r.request_body));
-        } else if (!hop(k) && k != "set-cookie" && k != "cache-control" &&
+        } else if (r.mode < 3 && !hop(k) && k != "set-cookie" && k != "cache-control" &&
                    k.rfind("access-control-", 0) != 0 && r.extra.size() < 32768)
             r.extra += k + ": " + v + "\r\n";
     }
     return n;
+}
+static bool translated_chunk(Request &r, const S &out) {
+    if (out.empty())
+        return true;
+    if (r.stats) {
+        r.tail.append(out);
+        if (r.tail.size() > 16384)
+            r.tail.erase(0,r.tail.size()-16384);
+    }
+    if (!r.begin(200,"text/event-stream; charset=utf-8"))
+        return false;
+    char prefix[24];
+    int n = snprintf(prefix,sizeof prefix,"%x\r\n",unsigned(out.size()));
+    S framed = S(prefix,n) + out + "\r\n";
+    return r.write_bytes(framed.data(),framed.size());
+}
+// Process complete SSE records even when libcurl splits a UTF-8 character,
+// a CRLF, or a JSON token between callbacks.
+static bool translate_events(Request &r, const char *chunk, size_t size) {
+    r.buffer.append(chunk,size);
+    size_t start = 0;
+    while (start < r.buffer.size()) {
+        auto end = r.buffer.find('\n',start);
+        if (end == S::npos)
+            break;
+        string_view line(r.buffer.data()+start,end-start);
+        start = end+1;
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        if (line.substr(0,5) == "data:") {
+            line.remove_prefix(5);
+            if (!line.empty() && line.front() == ' ')
+                line.remove_prefix(1);
+            if (!r.event_data.empty())
+                r.event_data += '\n';
+            r.event_data.append(line);
+        } else if (line.empty() && !r.event_data.empty()) {
+            r.translated.clear();
+            if (!pulse_transform(PASS(r.adapter),PASS(r.adapter_path),PASS(r.model),PASS(r.event_data)))
+                return false;
+            r.event_data.clear();
+            if (!translated_chunk(r,r.translated))
+                return false;
+        }
+        if (r.event_data.size() > 8388608)
+            return false;
+    }
+    r.buffer.erase(0,start);
+    return r.buffer.size() <= 8388608;
 }
 static size_t on_data(char *b, size_t size, size_t count, void *) {
     size_t n = size * count;
@@ -56,6 +105,16 @@ static size_t on_data(char *b, size_t size, size_t count, void *) {
     if (!n)
         return 0;
     r.first_byte();
+    if (r.mode >= 3) {
+        if (r.status < 200 || r.status >= 300)
+            return n;
+        if (r.mode == 4)
+            return r.sse && translate_events(r,b,n) ? n : CURL_WRITEFUNC_ERROR;
+        if (r.buffer.size()+n > 16*1024*1024)
+            return CURL_WRITEFUNC_ERROR;
+        r.buffer.append(b,n);
+        return n;
+    }
     if (r.stats) {
         if (n >= 16384)
             r.tail.assign(b + n - 16384, 16384);
@@ -144,7 +203,15 @@ static u64 send_http(u64 mode, SLICE(url), SLICE(payload), UploadParts *parts) {
         return 502;
     Transfer t;
     S target = STR(url);
-    if (r.in->query_string && mode != 1)
+    if (!r.oauth.empty()) {
+        bool codex = r.oauth == "openai" && target == codex_base+"/responses";
+        bool agy = r.oauth == "agy" && (target == agy_base+"/v1internal:generateContent" ||
+                    target == agy_base+"/v1internal:streamGenerateContent?alt=sse");
+        if (mode < 3 || (!codex && !agy))
+            return 403;
+        target = wire_url(target);
+    }
+    if (r.in->query_string && mode != 1 && mode < 3)
         target += "?" + S(r.in->query_string);
     t.setup(h, target);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, on_header);
@@ -194,7 +261,15 @@ static u64 send_http(u64 mode, SLICE(url), SLICE(payload), UploadParts *parts) {
         }
         return 502;
     }
-    if (mode != 1 && !r.sent && !r.fold) {
+    if (mode == 4 && r.status >= 200 && r.status < 300) {
+        if (!r.sent || !r.buffer.empty() || !r.event_data.empty() ||
+            !r.event_finished || (r.adapter == "agy" && !translated_chunk(r,"data: [DONE]\n\n"))) {
+            r.chunked = false;
+            mg_disable_connection_keep_alive(r.c);
+            return 502;
+        }
+    }
+    if (mode < 3 && mode != 1 && !r.sent && !r.fold) {
         auto len = head_length >= 0 ? head_length : static_cast<curl_off_t>(r.buffer.size());
         if (!r.begin(r.status, r.mime, len, r.buffer.data()))
             return 502;

@@ -1,6 +1,22 @@
-# Pulse 0.1.1 验证记录
+# Pulse 验证记录
 
-## 发行包验证
+## 0.2.0 上游管理与登录
+
+本地回归覆盖 58 个模板和 55 个 jcode 模型入口、上游凭据清除与脱敏、四种 HTTP 认证、模型发现、Anthropic 原生与流式转换、Codex 和 Agy 的授权流程及请求转换。浏览器测试使用模拟登录页。OAuth 测试编译独立程序，将固定服务的请求送到本机模拟服务器，验证 PKCE、无效及重复回调、手动完成、令牌轮换和注销。没有使用真实账号，未核验服务商的实时权限和计费。
+
+在 Debian 13 执行 [下方源码构建](#复现) 后，可运行以下命令。OAuth 测试需本机端口 1455 和 51121 空闲，测试程序不可部署。
+
+```sh
+python3 tests/catalog.py
+python3 tests/providers.py
+python3 tests/ui.py
+mkdir -p build/providers
+c++ -O1 -std=c++17 -DPULSE_TEST_IDENTITY -Ibuild -Ibuild/civetweb-1.16/include native/host.cpp -o build/providers/fixture build/native/libcivet.a -lcurl -lcrypto -ldl build/gateway.a -lm -lcurl -pthread
+python3 tests/oauth.py
+```
+
+## 0.1.1 原生构建
+
 
 下表记录已在 GitHub 托管运行器上执行的测试。各平台使用模拟上游验证 HTTP、鉴权、SSE、WebSocket 续传和热更新。原生程序还必须通过 HTTP 长连接及报文边界测试，才会上传至 Actions。吞吐与延迟另见[同机对比](performance.md)。
 

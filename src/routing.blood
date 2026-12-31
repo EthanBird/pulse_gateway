@@ -194,7 +194,8 @@ fn prepare(p: std.json.Value, sid: str, auth: bool) needs { IO } {
     if flag(p,"http1_only",false) { IO.set(5,"http1","") }
     let fp = p.get_view("fp") ?? none
     let key = field_view(p,"api_key")
-    if flag(p,"forward_client_auth",!auth && key.is_empty() && fp.is_null()) {
+    let auth_mode = field_view(p,"auth")
+    if auth_mode.is_empty() && flag(p,"forward_client_auth",!auth && key.is_empty() && fp.is_null()) {
         for k in ["authorization","x-api-key"] {
             let value = header(k)
             if !value.is_empty() { IO.set(1,k,value) }
@@ -206,6 +207,7 @@ fn prepare(p: std.json.Value, sid: str, auth: bool) needs { IO } {
             if !value.is_empty() { IO.set(1,field_view(mapping,k),value) }
         }
     }
+    if field_view(p,"protocol") == "anthropic" { IO.set(1,"anthropic-version","2023-06-01") }
     apply_static(fp,sid)
     apply_static(p,sid)
     let templates = p.get_view("header_template") ?? none

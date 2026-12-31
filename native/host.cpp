@@ -3,7 +3,7 @@
 #else
 #define HOST_API extern "C"
 #endif
-// Native adapters for the Blood gateway. All policy decisions live in *.blood.
+// Native adapters, transport and local credential storage for the Blood gateway.
 #ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -13,8 +13,10 @@
 #else
 #include <arpa/inet.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
+#include "pulse_json.hpp"
 #include "assets.h"
 #include "civetweb.h"
 #include "gateway.h"
@@ -34,6 +36,9 @@
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#ifdef _WIN32
+#include <wincrypt.h>
+#endif
 #include <optional>
 #include <sstream>
 #include <string_view>
@@ -152,6 +157,8 @@ struct Request {
     int mode = 0;
     u64 uploaded = 0;
     int64_t first_us = -1;
+    S adapter, adapter_path, project, translated, event_data, event_state, staged_key, oauth;
+    bool event_finished = false;
     S poolkey, close_reason, provider, label, model, permit, pending, items, wire;
     unique_ptr<Socket> ws;
     Request(mg_connection *c) : c(c), in(mg_get_request_info(c)), snap(atomic_load(&current)) {}
@@ -369,6 +376,8 @@ static bool persist(const S &raw) {
     return false;
 #endif
 }
+static void clean_keys(const S &, const S &);
+static void clean_oauth(const S &, const S &);
 HOST_API bool pg_publish(SLICE(raw), SLICE(resolved), SLICE(bind), u64 reload, bool save) {
     auto next = make_shared<Snapshot>(Snapshot{STR(raw), STR(resolved), STR(bind), 1, reload});
     lock_guard guard(config_lock);
@@ -387,6 +396,15 @@ HOST_API bool pg_publish(SLICE(raw), SLICE(resolved), SLICE(bind), u64 reload, b
     if (save && !persist(next->raw))
         return false;
     atomic_store(&current, shared_ptr<const Snapshot>(next));
+    if (old && save) {
+        req->staged_key.clear();
+        try {
+            clean_keys(old->raw,next->raw);
+            clean_oauth(old->raw,next->raw);
+        } catch (const exception &) {
+            cerr << "Could not remove an unused provider credential." << endl;
+        }
+    }
     last_error.clear();
     return true;
 }
@@ -407,12 +425,18 @@ static bool is_admin() {
         return false;
     return req->header("X-Pulse-UI") == "1";
 }
+#include "identity.inc"
 HOST_API bool pg_check(u64 kind, SLICE(left), SLICE(right)) {
     auto a = STR(left), b = STR(right);
     if (kind == 0)
         return eq(a, b);
     if (kind == 1)
         return safe(a) && cidr(a, b);
+    if (kind == 5) {
+        try {
+            return credentials(a,b,req);
+        } catch (const exception &) { return false; }
+    }
     if (kind == 3)
         return is_admin();
     if (kind == 4)
@@ -453,6 +477,7 @@ HOST_API void pg_set(u64 mode, SLICE(key), SLICE(value)) {
         r.proxy = STR(key);
         r.bypass = v;
         r.headers.clear();
+        r.oauth.clear();
         r.http1 = false;
         for (int i = 0; i < r.in->num_headers; i++) {
             auto h = r.in->http_headers[i];
@@ -504,6 +529,20 @@ HOST_API void pg_set(u64 mode, SLICE(key), SLICE(value)) {
         r.pending.clear();
         r.items.clear();
     }
+    if (mode == 17 && k == "done")
+        r.event_finished = true;
+    if (mode == 16)
+        r.extra.clear();
+    if (mode == 13) {
+        r.adapter = k;
+        r.model = move(v);
+    }
+    if (mode == 14)
+        r.adapter_path = STR(key);
+    if (mode == 15) {
+        r.event_state = key_len <= 16384 ? STR(key) : S{};
+        r.translated = move(v);
+    }
     if (mode == 5) {
         if (k == "stats")
             r.stats = true;
@@ -526,6 +565,12 @@ HOST_API u64 pg_read(u64 mode, SLICE(key), char *dst, size_t cap) {
     if (mode == 3)
         s = digest(k);
     if (mode == 4) {
+        if (k == "project")
+            s = req->project;
+        if (k == "event_state")
+            s = req->event_state;
+        if (k == "ms")
+            s = to_string(millis());
         if (k == "peer")
             s = req->in->remote_addr;
         if (k == "method")
@@ -552,6 +597,59 @@ HOST_API u64 pg_read(u64 mode, SLICE(key), char *dst, size_t cap) {
             while (!s.empty() && ((unsigned char)s.front() & 192) == 128)
                 s.erase(0, 1);
         }
+    }
+    if (mode == 7 && k == "scoped") {
+        if (req->upload) {
+            req->upload = false;
+            auto len = size_t(req->in->content_length);
+            if (len > limit) {
+                req->err(413,"Payload too large");
+                return 0;
+            }
+            req->msg.resize(len);
+            size_t i = 0;
+            while (i < len) {
+                int n = mg_read(req->c, req->msg.data()+i, len-i);
+                if (n <= 0) {
+                    req->err(400,"Incomplete upload");
+                    req->msg.clear();
+                    return 0;
+                }
+                i += n;
+            }
+        }
+        if (req->msg.size() > cap)
+            return req->msg.size();
+        s = move(req->msg);
+    }
+    if (mode >= 8) {
+        try {
+            if (mode == 13 && is_admin() && !k.rfind("PULSE_UP_",0) && valid_profile(k)) {
+                const char *value = getenv(k.c_str());
+                if (value && *value)
+                    s = "1";
+            }
+            if (mode == 8)
+                s = stored_api_key(k);
+            if (mode == 9)
+                s = new_api_key(k);
+            if (mode == 10)
+                s = member(public_profile(k),"status");
+            if (mode == 11 || mode == 12) {
+                if (!req->msg.empty())
+                    s = move(req->msg);
+                else if (mode == 11)
+                    s = public_profile(k)["models"].dump();
+                else if (is_admin()) {
+                    auto pos = k.find(':');
+                    Json models;
+                    if (pos != S::npos && credentials(k.substr(0,pos),k.substr(pos+1),nullptr,&models))
+                        s = models.dump();
+                }
+                if (s.size() > cap)
+                    req->msg = s;
+            }
+        } catch (const exception &) { return 0; }
     }
     if (mode == 6 && k == "close")
         s = req->close_reason;

@@ -4,6 +4,8 @@
 >
 > 感谢 [zane-i](https://github.com/zane-i) 开源 Rust 网关和协议测试。Pulse 以原项目的 [a881877](https://github.com/zane-i/llm-gateway-rs/tree/a88187798a657031eeb319a3af51d40ff66a3ae0) 为兼容性基线，用 [Blood](https://github.com/anomalyco/blood) 重写网关核心，并加入内置 Web 管理台。
 
+上游目录参考 [1jehuang/jcode](https://github.com/1jehuang/jcode) 的登录入口和模型元数据。Pulse 收录 jcode 的 55 个模型服务，另列 Agy 直连、MiniMax 中国站和 Azure Entra ID 三种接法。58 个模板中 49 个支持直接配置，9 个需要[外部桥接](docs/provider-catalog.md)。
+
 Pulse 为多个模型服务提供统一的 OpenAI 兼容入口。你可以在管理台配置上游和模型路由、签发访问密钥、调试请求、查看流量与延迟。
 
 Blood 负责推理接口、路由、鉴权、配置校验、管理 API、SSE 转换和 WebSocket 续传。管理台的图表计算由 Blood 编译成 WebAssembly，与前端资源一起嵌入网关。部署时无需运行原版 rustgw、Python 或 Node 服务。
@@ -49,11 +51,15 @@ curl http://127.0.0.1:8126/v1/chat/completions \
 
 ## 接入真实模型
 
-1. 在启动进程前，通过环境或密钥管理器提供上游密钥，例如 `PULSE_UP_OPENAI`。可为每个上游指定不同的变量。切勿把真实凭据提交到仓库。
-2. 打开「上游管理」，将演示地址改成实际的 OpenAI 兼容接口，例如 `https://api.openai.com/v1`。密钥栏填写 `env:PULSE_UP_OPENAI`。管理台只接受 `PULSE_UP_` 前缀的环境引用。修改地址会移除旧上游的凭据和高级字段。复杂配置请直接编辑 JSON。
+1. 打开「上游管理」添加上游，按厂商、别名或模型 ID 搜索。模板会预填地址、协议、认证头和模型示例。保存前请核对目标域名。
+2. 选择一种认证方式。API 密钥可直接输入，也可引用网关进程中的 `PULSE_UP_` 环境变量。管理台会识别模板对应的已配置变量，只显示名称。OpenAI Codex 或 Agy 用户可在新窗口授权，账号连接后保存上游。Agy 需要有权访问 Antigravity 的 Google OAuth 桌面客户端，首次可导入应用 JSON。详见[厂商目录、登录及回调说明](docs/provider-catalog.md)。保存后从编辑窗口点击「获取模型」可刷新模型列表。
 3. 在「模型路由」设置前缀和别名，再到「请求调试」发送一条消息。真实上游可能计费。该页经管理员会话测试路由。客户端密钥鉴权请再用普通 API 请求验证。
 4. 在「访问密钥」创建客户端密钥，明文只显示一次。第一把密钥创建后，推理和统计接口立即要求 `Authorization: Bearer …` 或 `x-api-key`。可为每把密钥设置 IP/CIDR 和过期时间。撤销最后一把密钥前须先创建替代密钥，以免意外变成开放网关。
 5. 客户端使用 `OPENAI_BASE_URL=http://127.0.0.1:8126/v1` 和本地网关密钥。绑定特定上游可改为 `http://127.0.0.1:8126/p/primary/v1`。
+
+![从上游模板中选择登录方式](docs/providers.png)
+
+直输的密钥、OAuth 应用和令牌保存在配置文件旁的 `<配置文件名>.pulse-secrets/`。迁移和备份须同时保护该目录。Unix 依靠文件所有者和目录权限隔离，Windows 使用当前用户的 DPAPI。更换地址会移除原密钥和高级覆盖字段。登录令牌仅用于固定的 OAuth 服务端点。
 
 [config.example.json](config.example.json) 是独立示例。运行它前还需在配置文件相对路径 `keys/developer.sha256` 写入客户端密钥的 64 位十六进制 SHA-256 摘要。配置文件支持上游和客户端凭据的 `env:NAME`、`${NAME}`、`file:PATH`，也兼容原版的旧式明文 key。优先使用密钥引用和客户端摘要。更换进程环境需要重启，文件引用支持热更新。
 
@@ -68,12 +74,13 @@ curl http://127.0.0.1:8126/v1/chat/completions \
 
 | 入口 | 行为 |
 | --- | --- |
-| `/p/<name>/…`、`/providers/<name>/…` | 固定上游。已完整预读的短 POST 可直接转发，其余已知长度请求体流式上传，路径保留查询参数，普通推理请求体不做模型改写 |
+| `/p/<name>/…`、`/providers/<name>/…` | 固定上游。协议转换会先读取请求体。透传模式下已完整预读的短 POST 可直接转发，其余已知长度请求体流式上传，路径保留查询参数，普通推理请求体不做模型改写 |
 | `/v1/chat/completions` 及 `/v1/*` | 别名、provider/model、模型名前缀、默认上游。仅改名时替换 JSON 的 model 值。支持上游代理、HTTP/1.1、静态头和会话头 |
 | `/v1/models` | 静态清单、别名、发布清单、实时目录与过滤。精选模式按需设置 models_include_upstream |
 | `/v1/responses` | 普通 HTTP、直接升级 WebSocket，或配置 ws_http_bridge 与 ws_base_url 后复用上游 WS。验证历史前缀，安全时发送 previous_response_id 与新增输入 |
 | `/healthz` | 无鉴权健康检查、运行时间、活动数、配置版本与最近一次加载状态 |
 | `/stats`、`/stats.json`、`/stats.txt` | 由 stats.enabled 开启，默认关闭。按客户端、上游、模型、协议汇总，保留最近 256 条请求。DELETE /stats/reset 清空内存统计 |
+| `/admin/providers/test`、`/admin/providers/detect`、`/admin/oauth/*` | 查询已保存上游的模型、检测允许的变量名、发起或完成登录、注销。均需管理员权限 |
 | `/admin/state`、`/admin/edit`、`/admin/probe`、`/admin/reset` | 脱敏状态、配置更新、聊天调试、统计重置，独立管理员权限 |
 
 配置默认每 5 秒重新校验，`reload_secs: 0` 可禁用轮询。管理台保存时先校验，再原子替换文件并发布快照。错误配置保留前一版。监听地址和端口变更需要重启。已建立的 WebSocket 继续使用握手时的配置。普通解析请求最大 64 MiB，默认超过 8 MiB 跳过模型探测。实时目录和非流式 SSE 折叠缓冲上限为 16 MiB。
@@ -90,7 +97,7 @@ Pulse 在载入配置时建立上游索引。推理路径借用 Blood 快照中�
 
 ## 跨平台构建
 
-共同依赖为 Blood 0.0.28、Clang 16+、wasm-ld、CMake 3.20+、C++17、Python 3.12+、OpenSSL 开发包和支持 ws/wss 的 libcurl 8.13+。用 `curl -V` 确认协议。首次构建从官方 codeload 获取 CivetWeb 1.16 并校验 SHA-256。[构建脚本](tools/civet.py) 在副本中接入[连接调度逻辑](native/keepalive.inc)，若上游源码与预期不符则中止。离线构建可预先将对应归档放在 `build/server.tar.gz`。发行版核心默认使用 `BLOOD_CPU=generic`、`--opt 3` 和 `--lto full`。只在本机使用时可设置 `BLOOD_CPU=native` 复测，编译结果可能依赖当前 CPU 指令集。
+共同依赖为 Blood 0.0.28、Clang 16+、wasm-ld、CMake 3.20+、C++17、Python 3.12+、OpenSSL 开发包和支持 ws/wss 的 libcurl 8.13+。用 `curl -V` 确认协议。首次构建下载 CivetWeb 1.16 和 nlohmann/json 3.12.0 单头文件，分别校验 SHA-256。[构建脚本](tools/civet.py) 在副本中接入[连接调度逻辑](native/keepalive.inc)，若上游源码与预期不符则中止。离线构建可预先将对应归档和头文件放在 `build/server.tar.gz` 和 `build/pulse_json.hpp`。发行版核心默认使用 `BLOOD_CPU=generic`、`--opt 3` 和 `--lto full`。只在本机使用时可设置 `BLOOD_CPU=native` 复测，编译结果可能依赖当前 CPU 指令集。
 
 | 目标 | 路径与验证情况 |
 | --- | --- |

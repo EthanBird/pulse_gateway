@@ -37,6 +37,17 @@ if not (out / "civetweb-1.16/src/civetweb.c").exists():
 
 civet.prepare(out / "civetweb-1.16/src")
 
+# Keep the OAuth transport self-contained on all four release targets.
+json_header = out / "pulse_json.hpp"
+if not json_header.exists():
+    urllib.request.urlretrieve(
+        "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp",
+        json_header,
+    )
+if hashlib.sha256(json_header.read_bytes()).hexdigest() != "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63":
+    sys.exit("nlohmann/json header checksum failed")
+
+
 def run(*args, cwd=root):
     subprocess.run(args, cwd=cwd, check=True)
 
@@ -72,6 +83,7 @@ EXPORTS
   pulse_load
   pulse_handle
   pulse_snapshot
+  pulse_transform
   pulse_should_fold
   pulse_release
   pulse_relay

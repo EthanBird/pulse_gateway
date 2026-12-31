@@ -5,14 +5,162 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from integration import ROOT, EXE, free_port
 
+
+def check_providers(page, url, path):
+    """Use the running gateway for edits. Intercept OAuth before opening any login page."""
+
+    def tap(action):
+        page.locator(f'dialog [data-up="{action}"]').click()
+
+    def field(name):
+        return page.locator(f'dialog [name="{name}"]')
+
+    def status(label):
+        page.locator("#up-oauth-state").filter(has_text=label).wait_for()
+
+    def oauth(route):
+        nonlocal configured, attempt
+        request = route.request
+        assert request.method == "POST"
+        body = request.post_data_json
+        op = request.url.rsplit("/", 1)[1]
+        result = {"ok": True}
+        if op == "client":
+            assert body == {"auth": "agy", "client_id": "fixture-app", "client_secret": "fixture-secret"}
+            configured = True
+        elif op == "status" and "flow" not in body:
+            result = {"status": "disconnected", "configured": configured or body["auth"] == "openai"}
+        elif op == "start":
+            attempt += 1
+            agy = body["auth"] == "agy"
+            result = {
+                "flow": f"flow-{attempt}", "expires_in": 600,
+                "url": "https://accounts.google.com/fixture" if agy else "https://auth.openai.com/fixture",
+                "callback": "http://127.0.0.1:51121/oauth-callback" if agy else "http://localhost:1455/auth/callback",
+            }
+        elif op == "status":
+            state = {"flow-2": "failed", "flow-3": "connected"}.get(body["flow"], "pending")
+            result = {"status": state, "models": ["from-account"]}
+        elif op == "complete":
+            assert body == {"flow": "flow-4", "url": callback}
+            result = {"status": "connected", "models": ["from-agy"]}
+        else:
+            assert op in {"cancel", "logout"}
+        route.fulfill(json=result)
+
+    page.set_viewport_size({"width": 1360, "height": 900})
+    page.locator('[data-act="edit:0"]').click()
+    page.locator("#up-form [type=submit]").click()
+    page.locator("#up-form").wait_for(state="detached")
+    legacy = json.loads(path.read_text())["providers"][0]
+    assert not legacy.get("auth") and legacy["auth_header"] == "X-Legacy" and legacy["auth_prefix"] == "Legacy "
+
+    with page.expect_response(url + "/admin/providers/detect") as discovery:
+        page.locator('[data-act="template:browse"]').click()
+    assert discovery.value.json() == {"available": ["PULSE_UP_DEEPSEEK"]}
+    assert page.locator("[data-pick]").count() >= 59
+    page.locator("#up-available").click()
+    assert page.locator("[data-pick]").count() == 1
+    page.locator('[data-pick="deepseek"]').click()
+    assert field("api_key").is_visible() and field("api_key").input_value() == "PULSE_UP_DEEPSEEK"
+    field("base_url").fill("http://127.0.0.1:9/v1")
+    assert field("key_value").is_visible() and not field("api_key").input_value()
+    assert "fixture-detected-key" not in page.content()
+    page.locator("#up-available").click()
+    page.locator("#up-find").fill("antigravity")
+    page.locator('[data-pick="antigravity"]').click()
+    assert not field("base_url").input_value()
+    assert not page.locator("#up-oauth").count()
+    field("base_url").fill("http://127.0.0.1:9/v1")
+    page.locator("#up-form [type=submit]").click()
+    page.locator("#up-form").wait_for(state="detached")
+    bridge = json.loads(path.read_text())["providers"][-1]
+    assert (bridge["template"], bridge["auth"], bridge["protocol"]) == ("antigravity", "bearer", "openai")
+
+    page.locator('[data-act="template:browse"]').click()
+    page.locator("#up-find").fill("openai-api")
+    page.locator('[data-pick="openai-api"]').click()
+    assert field("auth").input_value() == "bearer"
+    assert field("key_value").get_attribute("type") == "password"
+    field("base_url").fill("http://127.0.0.1:9/v1")
+    field("key_value").fill("fixture-typed-key")
+    tap("reset")
+    page.locator("[data-model]").first.click()
+    assert field("models").input_value()
+    page.locator("#up-form [type=submit]").click()
+    card = page.locator(".up-card").filter(has_text="openai-api")
+    card.get_by_text("已配置密钥", exact=False).wait_for()
+    assert "fixture-typed-key" not in path.read_text() and "fixture-typed-key" not in page.content()
+    card.locator('[data-act^="edit:"]').click()
+    assert not field("key_value").input_value()
+    tap("env")
+    field("api_key").fill("PULSE_UP_UI_FIXTURE")
+    page.locator("#up-form [type=submit]").click()
+    page.locator("#up-form").wait_for(state="detached")
+    assert json.loads(path.read_text())["providers"][-1]["api_key"] == "env:PULSE_UP_UI_FIXTURE"
+
+    attempt, configured = 0, False
+    callback = "http://127.0.0.1:51121/oauth-callback?code=fake&state=fixture"
+    page.route(url + "/admin/oauth/**", oauth)
+    page.context.route("https://**", lambda route: route.fulfill(content_type="text/html", body="Mock login"))
+    page.locator('[data-act="template:openai-codex"]').click()
+    with page.expect_popup() as popup:
+        tap("login")
+    popup.value.wait_for_url("https://auth.openai.com/fixture")
+    assert popup.value.evaluate("window.opener === null")
+    with page.expect_request(url + "/admin/oauth/cancel"):
+        tap("cancel")
+    status("已取消")
+    tap("login")
+    status("登录失败")
+    tap("login")
+    status("已连接")
+    assert field("models").input_value() == "from-account"
+    page.once("dialog", lambda d: d.accept())
+    tap("unlink")
+    status("未连接")
+    tap("close")
+
+    page.set_viewport_size({"width": 360, "height": 860})
+    page.locator('[data-act="template:agy"]').click()
+    assert "cloud-platform" in page.locator("#up-oauth").inner_text()
+    field("client_id").fill("fixture-app")
+    upload = page.locator("#up-import")
+    upload.set_input_files({"name": "large.json", "mimeType": "application/json", "buffer": b" " * 65537})
+    page.locator("#up-import-status").filter(has_text="64 KiB").wait_for()
+    client = {"client_id": "fixture-app", "client_secret": "fixture-secret", "unused": "private-fixture"}
+    upload.set_input_files({
+        "name": "desktop.json", "mimeType": "application/json",
+        "buffer": json.dumps({"installed": client}).encode(),
+    })
+    page.locator("#up-import-status").filter(has_text="已在本机填入").wait_for()
+    assert not configured and field("client_secret").input_value() == "fixture-secret"
+    assert not upload.input_value()
+    tap("client")
+    tap("login")
+    page.locator("#up-progress summary").click()
+    assert "51121" in page.locator("#up-tunnel").inner_text()
+    field("callback_url").fill(callback)
+    tap("complete")
+    status("已连接")
+    assert field("models").input_value() == "from-agy"
+    assert page.evaluate("document.querySelector('.up-body').scrollWidth <= innerWidth")
+    tap("close")
+    print("PASS provider templates, secret storage, OAuth popups, retry, callback, logout and mobile editor")
+
+
 with tempfile.TemporaryDirectory(dir=ROOT / "build") as td, sync_playwright() as pw:
     cfg = json.loads((ROOT / "demo.json").read_text())
+    cfg["providers"][0].update(auth_header="X-Legacy", auth_prefix="Legacy ")
     cfg["port"] = free_port()
     path = Path(td) / "ui.json"
     path.write_text(json.dumps(cfg))
     url = f"http://127.0.0.1:{cfg['port']}"
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PULSE_UP_")}
     proc = subprocess.Popen(
-        [str(EXE), "--config", str(path)], env={**os.environ, "PULSE_ADMIN_TOKEN": ""}
+        [str(EXE), "--config", str(path)],
+        env={**env, "PULSE_ADMIN_TOKEN": "", "PULSE_UP_UI_FIXTURE": "fixture-ref-key",
+             "PULSE_UP_DEEPSEEK": "fixture-detected-key"},
     )
     try:
         browser = pw.chromium.launch(
@@ -94,6 +242,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / "build") as td, sync_playwright() as
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), width
         click("menu")
         goto("providers")
+        check_providers(p, url, path)
         assert not errors, errors
         print(
             "PASS UI navigation, plots, WASM bins, probes, provider edits, aliases, routes, issued keys, logs, stats, responsive layout"

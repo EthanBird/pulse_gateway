@@ -21,7 +21,7 @@ def train(work, profdata):
     for name in ("src", "native", "web"):
         shutil.copytree(ROOT / name, work / name)
     for name in ("build.py", "tools/civet.py", "demo.json", "CMakeLists.txt",
-                 "package.blood", "build/gateway.h", "build/flow.wasm", "build/server.tar.gz"):
+                 "package.blood", "build/gateway.h", "build/pulse_json.hpp", "build/flow.wasm", "build/server.tar.gz"):
         (work / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / name, work / name)
 

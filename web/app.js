@@ -97,15 +97,20 @@ async function api(path, body) {
   }
   return j
 }
+modal.addEventListener('close', () => {
+  if (!modal.open) providerUI.dispose()
+})
 function openDialog(title, body, submit) {
+  providerUI.dispose()
   modal.innerHTML =
-    '<div class="row"><h2>' +
+    '<div class="row"><h2 id="dialog-title">' +
     esc(title) +
     '</h2><div class="end"></div>' +
     tool('close', '关闭', 'x') +
     '</div>' +
     body +
     '<div class="err" role="alert"></div>'
+  modal.setAttribute('aria-labelledby', 'dialog-title')
   modal.showModal()
   if (submit)
     modal.querySelector('form').onsubmit = async (e) => {
@@ -163,7 +168,7 @@ function shell() {
     I('radio') +
     '网关实例<span class="dot end"></span></div><div class="mono">localhost:' +
     (cfg.port || 8126) +
-    '</div></div><div class="version"><strong>Pulse v0.1.0</strong><span class="end">Blood</span>' +
+    '</div></div><div class="version"><strong>Pulse v0.2.0</strong><span class="end">Blood</span>' +
     I('zap', 'tiny') +
     '</div></div>'
   $('#bar').innerHTML =
@@ -637,40 +642,6 @@ const opts = (arr, sel) =>
     )
     .join('')
 const providers = () => cfg.providers.map((x) => x.name)
-function providerList() {
-  return (
-    '<div class="grid providers">' +
-    cfg.providers
-      .map(
-        (p, i) =>
-          '<section class="card pad"><div class="row">' +
-          logo(p.name) +
-          '<h2>' +
-          esc(p.name) +
-          '</h2>' +
-          (p.name === cfg.default_provider ? '<span class="badge">默认</span>' : '') +
-          '<span class="end badge ' +
-          (p.disabled ? '' : 'live') +
-          '">' +
-          (p.disabled ? '已停用' : '已启用') +
-          '</span></div><div class="addr">' +
-          esc(p.base_url) +
-          '</div><div class="chips">' +
-          ((p.models || []).map((x) => '<span class="badge">' + esc(x) + '</span>').join('') ||
-            '实时拉取模型目录') +
-          '</div><div class="actions"><small style="margin-right:auto">' +
-          (p.has_key ? '已配置凭据' : p.base_url.startsWith('demo://') ? '本地演示' : '未设置凭据') +
-          '</small>' +
-          (cfg.default_provider !== p.name ? btn('default:' + i, '设为默认') : '') +
-          tool('toggle:' + i, p.disabled ? '启用' : '停用', 'power') +
-          tool('edit:' + i, '编辑', 'pencil') +
-          tool('remove:' + i, '删除', 'trash-2') +
-          '</div></section>',
-      )
-      .join('') +
-    '</div>'
-  )
-}
 function rule(r = {}) {
   return (
     '<div class="rule"><input placeholder="模型名前缀" value="' +
@@ -807,7 +778,7 @@ function render() {
       '</section></div>'
   } else if (active === 'providers') {
     extra = '<span class="end"></span>' + btn('edit', '添加上游', 'plus', 'btn primary')
-    s = providerList()
+    s = providerUI.list()
   } else if (active === 'routes') {
     extra = '<span class="end"></span>' + btn('alias', '添加别名', 'plus', 'btn primary')
     s = routes()
@@ -834,6 +805,7 @@ function render() {
     (state.health.reload.last_error ? '<p class="negative">配置加载失败，仍在使用上一版配置。</p><br>' : '') +
     s
   if (active === 'home') animate()
+  if (active === 'providers') providerUI.bind()
   if ($('#query'))
     $('#query').oninput = (e) => {
       search = e.target.value
@@ -889,6 +861,10 @@ async function refresh(force = false) {
   const id = ++refreshId,
     next = await api('state')
   if (id !== refreshId) return
+  const upstreamChanged =
+    active === 'providers' &&
+    (cfg?.default_provider !== next.settings.default_provider ||
+      JSON.stringify(cfg?.providers) !== JSON.stringify(next.settings.providers))
   const changed =
     !state ||
     state.health.reload.applied !== next.health.reload.applied ||
@@ -896,11 +872,12 @@ async function refresh(force = false) {
     state.health.reload.last_error !== next.health.reload.last_error
   state = next
   cfg = state.settings
-  if (!$('#bar').childElementCount || force || changed || $('.status .bad')) shell()
+  if (!$('#bar').childElementCount || force || changed || upstreamChanged || $('.status .bad')) shell()
   const health = $('.status')
   if (next.health.reload.last_error) health.innerHTML = '<i class="dot bad"></i>热加载异常'
   if (
     force ||
+    upstreamChanged ||
     !$('#page').childElementCount ||
     ((changed || (!samplesOn() && Date.now() - spanEnd > 15000)) && active === 'home' && !$('.expanded'))
   )
@@ -1014,34 +991,9 @@ async function action(act, el) {
     chart = v
     $('#traffic').innerHTML = traffic()
   }
-  if (k === 'edit')
-    openDialog(
-      p ? '编辑上游' : '添加上游',
-      form(
-        input(
-          '上游名称',
-          'name',
-          p?.name,
-          '如 OpenAI',
-          'required pattern="[a-zA-Z0-9._\\-]+" ' + (p ? 'readonly' : ''),
-        ) +
-          input('上游地址', 'base_url', p?.base_url, 'https://api.example.com/v1', 'required') +
-          input(
-            '密钥环境变量引用',
-            'api_key',
-            '',
-            p?.has_key ? '留空保留，变更地址后需重新配置' : 'env:PULSE_UP_NAME',
-          ) +
-          input('模型列表，用逗号分隔', 'models', p?.models?.join(', '), '留空从上游获取') +
-          input('会话请求头', 'session_header', p?.session_header, 'x-session-id') +
-          '<small>变更地址会清除原有上游凭据及高级配置。请仅添加可信上游。</small>',
-      ),
-      (b) => {
-        if (!b.api_key) delete b.api_key
-        if (!b.session_header && p && !p.session_header) delete b.session_header
-        return edit({ ...b, models: csv(b.models), action: 'provider' })
-      },
-    )
+  if (k === 'edit') providerUI.open(p)
+  if (k === 'template') providerUI.open(null, v)
+  if (k === 'connect') providerUI.open(p, '', true)
   if (k === 'default' || k === 'toggle') await edit({ action: k, name: p.name })
   if (k === 'remove')
     confirmEdit('删除上游 ' + p.name + '？请先移除关联规则和别名。', { action: k, name: p.name })
@@ -1145,7 +1097,7 @@ document.addEventListener('click', (e) => {
     e.preventDefault()
     action(el.dataset.act, el).catch((e) => toast(e.message))
   }
-  if (e.target.closest('a')) {
+  if (e.target.closest('a:not([target="_blank"])')) {
     modal.close()
     document.body.classList.remove('expandedMenu')
   }

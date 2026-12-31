@@ -55,6 +55,13 @@ static int handle(mg_connection *c, void *) {
                 r.err(400, "Incomplete body");
         }
     }
+    if (!r.sent && path.rfind("/admin/oauth/",0) == 0) {
+        try {
+            admin_identity(r,path,resident ? string_view(resident,size_t(n)) : string_view(data));
+        } catch (const exception &) {
+            r.err(500,"OAuth service unavailable");
+        }
+    }
     if (!r.sent) {
         auto ok = process(r, path, resident ? string_view(resident, size_t(n)) : string_view(data), false);
         if (!ok)
@@ -62,6 +69,8 @@ static int handle(mg_connection *c, void *) {
         if (!r.sent)
             r.err(500, "Request failed");
     }
+    if (!r.staged_key.empty())
+        erase_secret(r.staged_key);
     if (r.chunked)
         r.write_bytes("0\r\n\r\n", 5);
     pulse_finish_request(c);
@@ -277,6 +286,7 @@ int main(int argc, char **argv) {
     auto tick = T::now();
     while (!stopping) {
         this_thread::sleep_for(200ms);
+        oauth_tick(false);
         auto secs = atomic_load(&current)->reload;
         if (secs && u64(chrono::duration_cast<chrono::seconds>(T::now() - tick).count()) >= secs) {
             reload();
@@ -291,6 +301,7 @@ int main(int argc, char **argv) {
         }
     }
     mg_stop(ctx);
+    oauth_tick(true);
     pool.clear();
     mg_exit_library();
     blood_thread_leave();

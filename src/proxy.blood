@@ -23,7 +23,10 @@ fn catalog(cfg: std.json.Value, pick: Pick, client: str) needs { IO } {
             if flag(p,"disabled",false) || (pick.scoped && pick.name != name) { continue }
             let ids: Vec<str> = []
             if p.get_view("models") is .Some(models) { ids = strings(models) }
-            if ids.is_empty() && !field_view(p,"base_url").starts_with("demo://") {
+            let auth = field_view(p,"auth")
+            if ids.is_empty() && (auth == "openai" || auth == "agy") {
+                ids = strings(parse(read(11,"$auth:$name")))
+            } else if ids.is_empty() && !field_view(p,"base_url").starts_with("demo://") {
                 prepare(p,session(cfg,p,client,""),key_count(cfg,"client_keys")>0)
                 let url = url_for(p,or_default(field(p,"models_upstream"),"/v1/models"),"",false)
                 if IO.http(1,url,"") == 200 {
@@ -80,6 +83,15 @@ fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: boo
         demo_reply(route,data,client,stats)
         return
     }
+    let adapter = field_view(p,"protocol")
+    if adapter == "codex" || adapter == "agy" || (adapter == "anthropic" && route.path != "/v1/messages") {
+        if upgrade { error(426,"This protocol requires HTTP"); return }
+        if route.scoped && data.is_empty() {
+            let scoped = read(7,"scoped")
+            forward_adapter(p,route,scoped,client,stats)
+        } else { forward_adapter(p,route,data,client,stats) }
+        return
+    }
     let wants_ws = !field_view(p,"ws_base_url").is_empty() || !field_view(p,"ws_path").is_empty()
     let ws = upgrade || (flag(cfg,"ws_http_bridge",false) && wants_ws && route.path.ends_with("/responses") && !route.scoped && !data.is_empty())
     let none = std.json.Value.Null
@@ -127,6 +139,58 @@ fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: boo
     }
     if stats { observe(route,client,status,protocol,read(5,"tail")) }
 }
+// These endpoints have fixed wire formats. In particular Codex always
+// returns a stream, even when the caller requested a single JSON reply.
+fn forward_adapter(p: std.json.Value, route: Pick, data: [u8], client: str, stats: bool) needs { IO } {
+    let protocol = field(p,"protocol")
+    let auth = field(p,"auth")
+    let c = std.json.Cursor.new(data)
+    let model = if route.model.is_empty() { c.str_or("model","") ?? "" } else { route.model.clone() }
+    let stream = c.bool_or("stream",false) ?? false
+    if read(4,"method") != "POST" { error(405,"POST required"); return }
+    if model.is_empty() { error(400,"A model is required"); return }
+    if route.path != "/v1/chat/completions" && !(protocol == "codex" && route.path == "/v1/responses") {
+        error(404,"Unsupported provider route")
+        return
+    }
+    prepare(p,"",true)
+    if auth == "openai" || auth == "agy" {
+        if !IO.check(5,auth,route.name) { error(503,"Provider login required"); return }
+    }
+    let project = if protocol == "agy" { read(4,"project") } else { "" }
+    let payload = adapter_request(protocol,route.path,model,data,project)
+    if payload.is_empty() { error(400,"Invalid or unsupported request"); return }
+    let endpoint = if protocol == "codex" { "/responses" }
+        else if protocol == "anthropic" { "/messages" }
+        else if stream { "/v1internal:streamGenerateContent?alt=sse" }
+        else { "/v1internal:generateContent" }
+    IO.set(13,protocol,model)
+    IO.set(14,route.path,"")
+    IO.set(1,"content-type","application/json")
+    IO.set(1,"accept",if stream || protocol == "codex" { "text/event-stream" } else { "application/json" })
+    if stats { IO.set(5,"stats","") }
+    let url = join_url(field_view(p,"base_url"),endpoint)
+    let status = IO.http(if stream { 4 } else { 3 },url,payload)
+    let tail = ""
+    if status < 200 || status >= 300 {
+        if status < 400 || status > 599 { status = 502 }
+        error(status,"Upstream provider rejected the request")
+    } else if stream {
+        if stats { tail = read(5,"tail") }
+    } else {
+        tail = adapter_response(protocol,route.path,model,read(5,"body"))
+        let problem = std.json.Cursor.new(tail).get_field("error") ?? .None
+        if tail.is_empty() || (problem is .Some(e) && !((e.kind() ?? .Null) is .Null)) {
+            status = 502
+            error(status,"Invalid or incomplete upstream response")
+        } else { json(status,tail) }
+    }
+    if stats {
+        let selected = Pick { name: route.name.clone(), model, path: route.path.clone(), scoped: route.scoped }
+        observe(selected,client,status,if stream { "SSE" } else { "HTTP" },tail)
+    }
+}
+
 // Each HTTP worker owns one decoded snapshot. The host releases the handle
 // on that same thread at the next config revision or on worker exit.
 @export("pulse_snapshot")

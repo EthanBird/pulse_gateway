@@ -34,7 +34,19 @@ ssh -N -L 127.0.0.1:18126:127.0.0.1:8126 user@server
 
 ### 接入真实模型
 
-1. 在服务器用 `sudoedit /etc/pulse-gateway/upstream.env` 添加一行 `PULSE_UP_OPENAI=你的上游密钥`，保存后运行 `sudo systemctl restart pulse-gateway`。
-2. 在「上游管理」编辑对应条目，填写服务商的 HTTPS API 地址和 `env:PULSE_UP_OPENAI`，按需修改模型、别名和前缀。检查其他演示上游是否还在路由中。
+1. 打开「上游管理」，搜索厂商并添加。可以通过 SSH 隧道直接在表单里输入 API 密钥。若使用环境变量，在服务器用 `sudoedit /etc/pulse-gateway/upstream.env` 添加一行 `PULSE_UP_OPENAI=你的上游密钥`，保存后运行 `sudo systemctl restart pulse-gateway`。
+2. 在添加窗口核对服务商的 HTTPS 地址和认证方式，选择上一步的变量或使用下方的订阅登录。保存后编辑上游可获取模型。检查其他演示上游是否还在路由中。
 3. 在「请求调试」用已开通的模型测试。真实上游可能收费。配置保存在 `/var/lib/pulse-gateway/config.json`。重启会保留修改。
 4. 用 `sudo journalctl -u pulse-gateway -n 50 --no-pager` 查看日志。需要停止时用 `sudo systemctl disable --now pulse-gateway`，这会保留数据和凭据。
+
+### 服务器订阅登录
+
+同时转发管理台和两个回调端口，先建立隧道，再在管理台登录。若已单独转发 18126，可只追加其余两个端口。
+
+```sh
+ssh -N -L 127.0.0.1:18126:127.0.0.1:8126 -L 127.0.0.1:1455:127.0.0.1:1455 -L 127.0.0.1:51121:127.0.0.1:51121 user@server
+```
+
+选择 OpenAI Codex 或 Agy 后，在登录页授权。Pulse 仅在登录期间监听服务器的回环地址。不需要开放公网回调端口。无法转发时，管理台在等待授权期间支持手动提交完整回调网址。该网址含一次性授权码，请勿转发。
+
+Agy 首次使用需配置具备 Antigravity 权限的 Google 桌面 OAuth 应用。可导入应用 JSON，或在 `/etc/pulse-gateway/upstream.env` 设置 `PULSE_AGY_CLIENT_ID` 和 `PULSE_AGY_CLIENT_SECRET` 并重启服务。订阅、地区及项目权限由 Google 决定。请保护 `/var/lib/pulse-gateway/config.json.pulse-secrets/` 下的私密凭据。详细接入方式见 [上游说明](https://github.com/EthanBird/pulse_gateway/blob/main/docs/provider-catalog.md)。
