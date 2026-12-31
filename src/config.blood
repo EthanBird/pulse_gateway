@@ -125,20 +125,26 @@ pub fn load(data: [u8]) -> u64 {
 }
 
 fn identify(cfg: std.json.Value) -> str needs { IO } {
-    let keys = get(cfg,"client_keys")
+    let .Some(keys) = cfg.get_view("client_keys") else { return "anonymous" }
     if keys.len() == 0 { return "anonymous" }
     let auth = header("Authorization")
     let token = if auth.starts_with("Bearer ") { auth[7..auth.len()].trim() } else { header("x-api-key") }
     if token.is_empty() || token.len() > 8192 { return "" }
     let digest = sha(token)
     for i in 0..keys.len() {
-        let k = at(keys,i)
+        let .Some(k) = keys.at_view(i) else { continue }
+        if !IO.check(0,digest,field_view(k,"sha256")) { continue }
         let expiry = num(k,"expires",0)
-        if !IO.check(0,digest,field(k,"sha256")) || (expiry > 0 && expiry <= IO.now()) { continue }
-        let allowed = strings(get(k,"allow"))
-        let ok = allowed.is_empty()
-        for net in allowed { if IO.check(1,net,read(4,"peer")) { ok = true } }
-        if ok { return or_default(field(k,"label"),"client-$i") }
+        if expiry > 0 && expiry <= IO.now() { continue }
+        if k.get_view("allow") is .Some(allowed) && allowed.len() > 0 {
+            let peer = read(4,"peer")
+            let ok = for j in 0..allowed.len() {
+                let .Some(net) = allowed.at_view(j) else { continue }
+                if net.as_str_view() is .Some(cidr) && IO.check(1,cidr,peer) { break true }
+            } else { false }
+            if !ok { continue }
+        }
+        return or_default(field(k,"label"),"client-$i")
     }
     ""
 }

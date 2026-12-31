@@ -4,7 +4,8 @@ struct Transfer {
     ~Transfer() { curl_slist_free_all(headers); }
     void setup(CURL *h, const S &url) {
         auto &r = *req;
-        curl_easy_reset(h);
+        // pg_http resets its thread-local handle after each transfer. A WS
+        // connection always starts with a fresh handle.
         curl_easy_setopt(h, CURLOPT_URL, url.c_str());
         curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https,ws,wss");
         curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
@@ -37,7 +38,7 @@ static size_t on_header(char *b, size_t size, size_t count, void *) {
         r.mime = "application/octet-stream";
     } else if (auto i = line.find(':'); i != S::npos) {
         auto k = lower(line.substr(0, i)), v = trim(line.substr(i + 1));
-        if (!safe(v) || !safe(k))
+        if (!safe(v) || !safe(k) || k.empty() || k.find_first_of(" \t") != S::npos)
             return n;
         if (k == "content-type") {
             r.mime = v;
@@ -51,6 +52,8 @@ static size_t on_header(char *b, size_t size, size_t count, void *) {
 static size_t on_data(char *b, size_t size, size_t count, void *) {
     size_t n = size * count;
     auto &r = *req;
+    if (!n)
+        return 0;
     r.first_byte();
     if (r.stats) {
         if (n >= 16384)
@@ -67,8 +70,27 @@ static size_t on_data(char *b, size_t size, size_t count, void *) {
         r.buffer.append(b, n);
         return n;
     }
-    r.begin(r.status, r.mime);
-    return mg_send_chunk(r.c, b, n) > 0 ? n : 0;
+    // Only defer a complete fixed-length first block, and let libcurl validate
+    // the transfer before sending it. Unknown lengths and SSE stream immediately.
+    if (!r.sent && !r.sse && n <= CURL_MAX_WRITE_SIZE) {
+        if (!r.buffer.empty())
+            return CURL_WRITEFUNC_ERROR;
+        curl_off_t length = -1;
+        if (curl_easy_getinfo(client.get(), CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length) == CURLE_OK &&
+            length == static_cast<curl_off_t>(n)) {
+            r.buffer.assign(b, n);
+            return n;
+        }
+    }
+    if (!r.begin(r.status, r.mime))
+        return CURL_WRITEFUNC_ERROR;
+    char prefix[24];
+    int len = snprintf(prefix, sizeof(prefix), "%x\r\n", static_cast<unsigned>(n));
+    // In streaming mode the fold buffer is free to reuse as frame scratch.
+    r.buffer.clear();
+    r.buffer.reserve(len + n + 2);
+    r.buffer.append(prefix, len).append(b, n).append("\r\n");
+    return r.write_bytes(r.buffer.data(), r.buffer.size()) ? n : CURL_WRITEFUNC_ERROR;
 }
 static size_t upload_chunk(char *b, size_t sz, size_t n, void *) {
     int got = mg_read(req->c, b, sz * n);
@@ -95,7 +117,15 @@ HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
     S method = mode == 1 ? "GET" : r.in->request_method;
     if (method == "HEAD")
         curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
-    if (r.upload && mode != 1) {
+    // A complete buffered upload can use the same direct memory path as JSON.
+    // Preserve the original upload framing for streaming and non-POST requests.
+    const char *resident = r.upload && mode != 1 && method == "POST" && r.headers.count("content-type")
+                               ? pulse_borrow_body(r.c, r.in->content_length)
+                               : nullptr;
+    if (resident) {
+        curl_easy_setopt(h, CURLOPT_POSTFIELDS, resident);
+        curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)r.in->content_length);
+    } else if (r.upload && mode != 1) {
         curl_easy_setopt(h, CURLOPT_UPLOAD, 1L);
         curl_easy_setopt(h, CURLOPT_READFUNCTION, upload_chunk);
         curl_easy_setopt(h, CURLOPT_INFILESIZE_LARGE, (curl_off_t)r.in->content_length);
@@ -106,16 +136,27 @@ HOST_API u64 pg_http(u64 mode, SLICE(url), SLICE(payload)) {
     curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, method.c_str());
     r.uploaded = r.upload ? r.in->content_length : payload_len;
     auto result = curl_easy_perform(h);
+    curl_off_t head_length = -1;
+    if (method == "HEAD")
+        curl_easy_getinfo(h, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &head_length);
     curl_easy_reset(h);
     if (result != CURLE_OK) {
         if (mode != 1 && !r.sent) {
             r.extra.clear();
             r.err(502, "Upstream transport error");
+        } else if (r.chunked) {
+            // A terminal zero chunk would turn a truncated upstream response
+            // into an apparently successful one. Close instead.
+            r.chunked = false;
+            mg_disable_connection_keep_alive(r.c);
         }
         return 502;
     }
-    if (mode != 1 && !r.sent && !(mode == 2 && r.sse))
-        r.begin(r.status, r.mime, 0);
+    if (mode != 1 && !r.sent && !(mode == 2 && r.sse)) {
+        auto len = head_length >= 0 ? head_length : static_cast<curl_off_t>(r.buffer.size());
+        if (!r.begin(r.status, r.mime, len, r.buffer.data()))
+            return 502;
+    }
     return r.status;
 }
 

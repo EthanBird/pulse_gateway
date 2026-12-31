@@ -26,7 +26,7 @@ cmake -S "$curl_dir" -B "$curl_dir/release" -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$curl_dir/release" --parallel 3
 civet=build/civetweb-1.16
 cc -O2 -DUSE_WEBSOCKET -DNO_SSL -DNO_CGI -DNO_FILES -DNO_CACHING -DUSE_IPV6 \
-    -DUSE_STACK_SIZE=4194304 -I"$civet/include" -c "$civet/src/civetweb.c" -o build/civet.o
+    -DUSE_STACK_SIZE=4194304 -I"$civet/include" -c "$civet/src/pulse_civet.c" -o build/civet.o
 c++ -O2 -std=c++17 -pthread -Ibuild -I"$civet/include" -I"$curl_dir/include" \
     -I"$ssl/include" -c native/host.cpp -o build/pulse-host.o
 c++ -o build/pulse build/pulse-host.o build/civet.o build/gateway.a \

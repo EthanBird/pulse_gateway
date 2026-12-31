@@ -13,22 +13,26 @@ fn catalog(cfg: std.json.Value, pick: Pick, client: str) needs { IO } {
     let rows: Vec<str> = []
     let seen: Vec<str> = []
     if !pick.scoped {
-        add_models(mut rows,mut seen,names(get(cfg,"model_aliases")),"pulse","")
-        add_models(mut rows,mut seen,strings(get(cfg,"models_publish")),"pulse","")
+        if cfg.get_view("model_aliases") is .Some(aliases) { add_models(mut rows,mut seen,names(aliases),"pulse","") }
+        if cfg.get_view("models_publish") is .Some(published) { add_models(mut rows,mut seen,strings(published),"pulse","") }
     }
-    let ps = get(cfg,"providers")
-    if seen.is_empty() || flag(cfg,"models_include_upstream",false) {
+    if (seen.is_empty() || flag(cfg,"models_include_upstream",false)) && cfg.get_view("providers") is .Some(ps) {
         for i in 0..ps.len() {
-            let p = at(ps,i)
+            let .Some(p) = ps.at_view(i) else { continue }
             let name = field(p,"name")
             if flag(p,"disabled",false) || (pick.scoped && pick.name != name) { continue }
-            let ids = strings(get(p,"models"))
-            if ids.is_empty() && !field(p,"base_url").starts_with("demo://") {
-                prepare(p,session(cfg,p,client,""),get(cfg,"client_keys").len()>0)
+            let ids: Vec<str> = []
+            if p.get_view("models") is .Some(models) { ids = strings(models) }
+            if ids.is_empty() && !field_view(p,"base_url").starts_with("demo://") {
+                prepare(p,session(cfg,p,client,""),key_count(cfg,"client_keys")>0)
                 let url = url_for(p,or_default(field(p,"models_upstream"),"/v1/models"),"",false)
                 if IO.http(1,url,"") == 200 {
-                    let data = get(parse(read(5,"body")),"data")
-                    for j in 0..data.len() { ids.push(field(at(data,j),"id")) }
+                    let upstream = parse(read(5,"body"))
+                    if upstream.get_view("data") is .Some(data) {
+                        for j in 0..data.len() {
+                            if data.at_view(j) is .Some(entry) { ids.push(field(entry,"id")) }
+                        }
+                    }
                 }
             }
             add_models(mut rows,mut seen,ids,name,field(p,"models_filter"))
@@ -51,23 +55,24 @@ fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: boo
     let c = std.json.Cursor.new(data)
     let model = if inspect { c.str_or("model","") ?? "" } else { "" }
     let route = pick(cfg,path,model,IO.now())
-    let p = provider(cfg,route.name)
-    if p.is_null() { error(404,"Unknown provider or unpublished model"); return }
+    let .Some(p) = provider(cfg,route.name) else { error(404,"Unknown provider or unpublished model"); return }
     if flag(p,"disabled",false) { error(503,"Provider disabled"); return }
-    if route.path == "/v1/models" || route.path == "/models" || strings(get(p,"models_paths")).contains(route.path) {
+    if route.path == "/v1/models" || route.path == "/models" || listed(p,"models_paths",route.path,false) {
         catalog(cfg,route,client)
         return
     }
     let stats = stats_on(cfg)
-    if field(p,"base_url").starts_with("demo://") {
+    if field_view(p,"base_url").starts_with("demo://") {
         if upgrade { error(426,"Demo uses HTTP"); return }
         demo_reply(route,data,client,stats)
         return
     }
-    let wants_ws = !field(p,"ws_base_url").is_empty() || !field(p,"ws_path").is_empty()
+    let wants_ws = !field_view(p,"ws_base_url").is_empty() || !field_view(p,"ws_path").is_empty()
     let ws = upgrade || (flag(cfg,"ws_http_bridge",false) && wants_ws && route.path.ends_with("/responses") && !route.scoped && !data.is_empty())
-    let sid = if ws || !field(p,"session_header").is_empty() || !get(p,"fp").is_null() { session(cfg,p,client,data) } else { "" }
-    prepare(p,sid,get(cfg,"client_keys").len()>0)
+    let none = std.json.Value.Null
+    let fp = p.get_view("fp") ?? none
+    let sid = if ws || !field_view(p,"session_header").is_empty() || !fp.is_null() { session(cfg,p,client,data) } else { "" }
+    prepare(p,sid,key_count(cfg,"client_keys")>0)
     if ws && header("openai-beta").is_empty() { IO.set(1,"openai-beta","responses_websockets=2026-02-06") }
     if upgrade {
         if !wants_ws { error(426,"WebSocket not enabled"); return }
@@ -78,8 +83,7 @@ fn forward(cfg: std.json.Value, path: str, data: [u8], client: str, upgrade: boo
     }
     let edited: Vec<u8> = []
     if route.model != model { edited = splice(data,"model",q(route.model)) ?? data.to_vec() }
-    let fp = get(p,"fp")
-    if inspect && get(fp,"tools").len()>0 {
+    if inspect && key_count(fp,"tools")>0 {
         let obj = std.json.Value.parse_bytes(data) ?? .Null
         if obj.is_object() { edited = std.bytes.of_str(put(set_str(obj,"model",route.model),"tools",get(fp,"tools")).encode()) }
     }
@@ -127,16 +131,15 @@ pub fn handle(handle_id: u64, path_bytes: [u8], data: [u8], upgrade: bool) -> u6
 }
 fn dispatch(cfg: std.json.Value, path_bytes: [u8], data: [u8], upgrade: bool) -> u64 needs { IO } {
     let path = std.text.from_utf8_slice(path_bytes) ?? ""
-    let method = read(4,"method")
     if path == "/healthz" { json(200,read(5,"health")); return 1 }
     if !cfg.is_object() { error(500,"Invalid runtime"); return 1 }
-    if path.starts_with("/admin/") { admin(cfg,path,method,data); return 1 }
+    if path.starts_with("/admin/") { admin(cfg,path,read(4,"method"),data); return 1 }
     let client = identify(cfg)
     if client.is_empty() { error(401,"Invalid API key"); return 1 }
     if path == "/stats" || path == "/stats.json" || path == "/stats.txt" || path == "/stats/reset" {
         if !stats_on(cfg) { error(404,"Stats disabled"); return 1 }
         if path == "/stats/reset" {
-            if method != "DELETE" { error(405,"DELETE required"); return 1 }
+            if read(4,"method") != "DELETE" { error(405,"DELETE required"); return 1 }
             IO.set(6,"","")
             json(200,"{\"ok\":true}")
         } else if path == "/stats.txt" { IO.reply(200,"text/plain",read(5,"text")) }

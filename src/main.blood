@@ -32,9 +32,38 @@ fn error(code: u64, msg: str) needs { IO } {
 }
 fn parse(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
 fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
-fn field(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
-fn flag(v: std.json.Value, k: str, fallback: bool) -> bool { get(v,k).as_bool() ?? fallback }
-fn num(v: std.json.Value, k: str, fallback: u64) -> u64 { get(v,k).as_u64() ?? fallback }
+// Configuration lives in the worker's snapshot. Borrow nested values during a
+// request and clone only the strings that must outlive the current lookup.
+fn field_view(v: std.json.Value, k: str) -> view str from { v } {
+    let .Some(x) = v.get_view(k) else { return "" }
+    x.as_str_view() ?? ""
+}
+fn field(v: std.json.Value, k: str) -> str { field_view(v,k).clone() }
+fn flag(v: std.json.Value, k: str, fallback: bool) -> bool {
+    let .Some(x) = v.get_view(k) else { return fallback }
+    x.as_bool() ?? fallback
+}
+fn num(v: std.json.Value, k: str, fallback: u64) -> u64 {
+    let .Some(x) = v.get_view(k) else { return fallback }
+    x.as_u64() ?? fallback
+}
+fn key_count(v: std.json.Value, k: str) -> u64 {
+    let .Some(x) = v.get_view(k) else { return 0 }
+    x.len()
+}
+// Optional string lists ignore non-string items, matching strings().
+fn listed(v: std.json.Value, k: str, needle: str, if_empty: bool) -> bool {
+    let .Some(items) = v.get_view(k) else { return if_empty }
+    let fallback = if_empty
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { continue }
+        if item.as_str_view() is .Some(s) {
+            if s == needle { return true }
+            fallback = false
+        }
+    }
+    fallback
+}
 fn or_default(s: str, fallback: str) -> str { if s.is_empty() { fallback.clone() } else { s.clone() } }
 fn q(s: str) -> str { std.json.encode(s) }
 fn names(v: std.json.Value) -> Vec<str> {
@@ -61,7 +90,10 @@ fn at(v: std.json.Value, i: u64) -> std.json.Value { v.at(i) ?? .Null }
 fn list(items: Vec<std.json.Value>) -> std.json.Value { parse(std.json.encode(items)) }
 fn strings(v: std.json.Value) -> Vec<str> {
     let out: Vec<str> = []
-    for i in 0..v.len() { if at(v,i).as_str() is .Some(s) { out.push(s) } }
+    for i in 0..v.len() {
+        let .Some(item) = v.at_view(i) else { continue }
+        if item.as_str() is .Some(s) { out.push(s) }
+    }
     out
 }
 test "JSON helpers preserve nested fields" {
@@ -70,4 +102,14 @@ test "JSON helpers preserve nested fields" {
     assert field(cfg, "label") == "Agent"
     assert flag(get(cfg, "p"), "x", false)
     assert names(cfg).len() == 2
+}
+
+test "borrowed config reads preserve last-wins semantics and type defaults" {
+    let v = parse("{\"k\":\"old\",\"k\":\"new\",\"ids\":[null,3,\"ok\"],\"b\":false,\"n\":9}")
+    assert field_view(v,"k") == "new"
+    assert field_view(v,"n") == ""
+    assert key_count(v,"ids") == 3 && key_count(v,"missing") == 0
+    assert listed(v,"ids","ok",false) && !listed(v,"ids","",true)
+    assert !flag(v,"b",true) && flag(v,"n",true)
+    assert num(v,"n",7) == 9 && num(v,"k",7) == 7
 }

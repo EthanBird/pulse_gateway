@@ -36,6 +36,7 @@
 #include <openssl/rand.h>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <thread>
 #include <vector>
 using namespace std;
@@ -135,6 +136,8 @@ struct Socket {
         curl_easy_cleanup(easy);
     }
 };
+extern "C" const char *pulse_borrow_body(mg_connection *, int64_t);
+extern "C" void pulse_finish_request(mg_connection *);
 struct Request {
     mg_connection *c;
     const mg_request_info *in;
@@ -158,35 +161,47 @@ struct Request {
         if (first_us < 0)
             first_us = chrono::duration_cast<chrono::microseconds>(T::now() - start).count();
     }
-    void begin(int code, const S &type, int64_t len = -1) {
+    bool write_bytes(const char *data, size_t n) {
+        if (!n || mg_write(c, data, n) == static_cast<int>(n))
+            return true;
+        // Never append another HTTP response to an incomplete one.
+        chunked = false;
+        mg_disable_connection_keep_alive(c);
+        return false;
+    }
+    bool begin(int code, const S &type, int64_t len = -1, const char *body = nullptr) {
         if (sent)
-            return;
+            return true;
         status = code;
         sent = true;
         chunked = len < 0;
-        S hdr = "HTTP/1.1 " + to_string(code) + " " + mg_get_response_code_text(c, code) +
-                "\r\nContent-Type: " + type +
-                "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: "
-                "no-referrer\r\n";
+        const size_t n = body && len > 0 && strcmp(in->request_method, "HEAD") ? size_t(len) : 0;
+        S hdr;
+        hdr.reserve(512 + type.size() + extra.size() + (n <= 16384 ? n : 0));
+        hdr.append("HTTP/1.1 ").append(to_string(code)).append(" ").append(mg_get_response_code_text(c, code));
+        hdr.append("\r\nContent-Type: ").append(type);
+        hdr += "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: "
+               "no-referrer\r\n";
         if (in->local_uri &&
-            (S(in->local_uri).rfind("/v1/", 0) == 0 || S(in->local_uri).rfind("/p/", 0) == 0 ||
-             S(in->local_uri).rfind("/providers/", 0) == 0))
+            (!strncmp(in->local_uri, "/v1/", 4) || !strncmp(in->local_uri, "/p/", 3) ||
+             !strncmp(in->local_uri, "/providers/", 11)))
             hdr += "Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'\r\n";
         else if (type.find("text/html") == 0)
             hdr += "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; "
                    "script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; frame-ancestors 'none'; "
                    "base-uri 'none'; object-src 'none'\r\n";
-        hdr += extra + (chunked ? "Transfer-Encoding: chunked\r\n"
-                                : "Content-Length: " + to_string(len) + "\r\n");
-        hdr += "\r\n";
-        mg_write(c, hdr.data(), hdr.size());
+        hdr += extra;
+        if (chunked)
+            hdr += "Transfer-Encoding: chunked\r\n\r\n";
+        else
+            hdr.append("Content-Length: ").append(to_string(len)).append("\r\n\r\n");
+        // With TCP_NODELAY, every write can trigger a separate packet and wakeup.
+        if (n && n <= 16384)
+            hdr.append(body, n);
+        return write_bytes(hdr.data(), hdr.size()) && (n <= 16384 || write_bytes(body, n));
     }
-    void reply(int code, S mime, const char *data, size_t n) {
-        if (sent)
-            return;
-        begin(code, mime, n);
-        if (n && strcmp(in->request_method, "HEAD"))
-            mg_write(c, data, n);
+    bool reply(int code, const S &type, const char *data, size_t n) {
+        return !sent && begin(code, type, n, data);
     }
     void err(int code, const S &s) {
         auto text = "{\"error\":{\"message\":\"" + s + "\"}}";
@@ -198,10 +213,17 @@ static thread_local unique_ptr<CURL, decltype(&curl_easy_cleanup)> client(nullpt
 struct Window {
     u64 tick = 0, count = 0, us = 0, tokens = 0, errors = 0;
 };
+struct Event {
+    S labels;
+    u64 ts, status, input, output, cached, uploaded;
+    int64_t us, first_us;
+    u64 id = 0;
+};
 struct Totals {
-    vector<Window> points = vector<Window>(5760);
+    explicit Totals(size_t windows = 5760) : points(windows) {}
+    vector<Window> points;
     u64 requests = 0, failures = 0, input = 0, output = 0, cached = 0;
-    deque<pair<u64, S>> ring;
+    deque<Event> ring;
     struct Sum {
         u64 count = 0, input = 0, output = 0, cache = 0;
     };
@@ -214,25 +236,17 @@ static u64 millis() {
 }
 HOST_API void pg_count(u64 code, u64 input, u64 output, u64 cached, SLICE(entry)) {
     auto us = chrono::duration_cast<chrono::microseconds>(T::now() - req->start).count();
-    S record = "{" + STR(entry) + ",\"ts\":" + to_string(millis()) + ",\"status\":" + to_string(code) +
-               ",\"us\":" + to_string(us) + ",\"input\":" + to_string(input) +
-               ",\"output\":" + to_string(output) + ",\"cached\":" + to_string(cached);
-    record += ",\"upload_bytes\":" + to_string(req->uploaded) +
-              ",\"ttft_ms\":" + to_string((req->first_us >= 0 ? req->first_us : us) / 1000.0) +
-              ",\"usage_seen\":" + (input || output ? "true" : "false") +
-              ",\"prompt_tokens\":" + to_string(input) + ",\"cache_read_tokens\":" + to_string(cached) +
-              ",\"cache_hit_rate\":" + to_string(input ? double(cached) / input : 0);
+    Event event{STR(entry), millis(), code, input, output, cached, req->uploaded,
+                us, req->first_us >= 0 ? req->first_us : us};
+    static const S other = "\"harness\":\"other\",\"model\":\"other\"";
     lock_guard guard(stats_lock);
     auto &t = totals;
-    auto key = STR(entry);
-    if (t.models.size() >= 256 && !t.models.count(key))
-        key = "\"harness\":\"other\",\"model\":\"other\"";
-    auto &m = t.models[key];
+    auto &m = t.models[t.models.size() >= 256 && !t.models.count(event.labels) ? other : event.labels];
     m.count++;
     m.input += input;
     m.output += output;
     m.cache += cached;
-    auto tick = millis() / 15000;
+    auto tick = event.ts / 15000;
     auto &w = t.points[tick % t.points.size()];
     if (w.tick != tick)
         w = Window{tick};
@@ -245,13 +259,29 @@ HOST_API void pg_count(u64 code, u64 input, u64 output, u64 cached, SLICE(entry)
     t.input += input;
     t.output += output;
     t.cached += cached;
-    t.ring.emplace_front(millis(), record + ",\"id\":" + to_string(t.requests) + "}");
+    event.id = t.requests;
+    t.ring.push_front(move(event));
     if (t.ring.size() > 256)
         t.ring.pop_back();
 }
 static S stats(bool text) {
-    lock_guard guard(stats_lock);
-    auto &t = totals;
+    const string_view path = req->in->local_uri ? req->in->local_uri : "";
+    const bool admin = !text && path == "/admin/state";
+    Totals t(admin ? 5760 : 0);
+    {
+        lock_guard guard(stats_lock);
+        t.requests = totals.requests;
+        t.failures = totals.failures;
+        t.input = totals.input;
+        t.output = totals.output;
+        t.cached = totals.cached;
+        if (!text) {
+            t.models = totals.models;
+            t.ring = totals.ring;
+        }
+        if (admin)
+            t.points = totals.points;
+    }
     if (text)
         return "requests " + to_string(t.requests) + "\nerrors " + to_string(t.failures) +
                "\ninput_tokens " + to_string(t.input) + "\noutput_tokens " + to_string(t.output) +
@@ -263,15 +293,26 @@ static S stats(bool text) {
           ",\"cache_hit_rate\":" + to_string(t.input ? double(t.cached) / t.input : 0) + ",\"recent\":[";
     S rows;
     auto now = millis();
-    for (auto &[when, row] : t.ring) {
+    rows.reserve(t.ring.size() * 320);
+    for (const auto &e : t.ring) {
         if (!rows.empty())
             rows += ',';
-        rows += "{\"ago_s\":" + to_string(now > when ? (now - when) / 1000 : 0) + "," + row.substr(1);
+        rows += "{\"ago_s\":" + to_string(now > e.ts ? (now - e.ts) / 1000 : 0) + "," + e.labels +
+                ",\"ts\":" + to_string(e.ts) + ",\"status\":" + to_string(e.status) +
+                ",\"us\":" + to_string(e.us) + ",\"input\":" + to_string(e.input) +
+                ",\"output\":" + to_string(e.output) + ",\"cached\":" + to_string(e.cached) +
+                ",\"upload_bytes\":" + to_string(e.uploaded) +
+                ",\"ttft_ms\":" + to_string(e.first_us / 1000.0) +
+                ",\"usage_seen\":" + (e.input || e.output ? "true" : "false") +
+                ",\"prompt_tokens\":" + to_string(e.input) +
+                ",\"cache_read_tokens\":" + to_string(e.cached) +
+                ",\"cache_hit_rate\":" + to_string(e.input ? double(e.cached) / e.input : 0) +
+                ",\"id\":" + to_string(e.id) + "}";
     }
     s += rows + "]";
-    if (req->in->local_uri && S(req->in->local_uri).rfind("/stats", 0) == 0)
+    if (path.rfind("/stats", 0) == 0)
         s += ",\"by_request\":[" + rows + "]";
-    if (req->in->local_uri && S(req->in->local_uri) == "/admin/state") {
+    if (admin) {
         s += ",\"points\":[";
         for (auto &w : t.points) {
             if (!w.count || w.tick + 5760 <= now / 15000)

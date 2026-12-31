@@ -1,5 +1,5 @@
 static thread_local u64 cached_rev = 0, handle_id = 0;
-static u64 process(Request &r, const S &path, const S &data, bool upgrade) {
+static u64 process(Request &r, const S &path, string_view data, bool upgrade) {
     if (!handle_id || cached_rev != r.snap->revision) {
         if (handle_id)
             pulse_release(handle_id);
@@ -17,17 +17,19 @@ static u64 process(Request &r, const S &path, const S &data, bool upgrade) {
 }
 static int handle(mg_connection *c, void *) {
     Request r(c);
-    req = &r;
     S path = r.in->local_uri ? r.in->local_uri : "";
     if (path == "/" || path == "/panel" || path == "/panel/")
         path = "/index.html";
     for (auto &a : assets)
         if (path == a.path) {
             r.reply(200, a.type, (const char *)a.bytes, a.size);
+            pulse_finish_request(c);
             return 200;
         }
+    req = &r;
     ++active;
     S data;
+    const char *resident = nullptr;
     auto n = r.in->content_length;
     bool scoped = path.rfind("/p/", 0) == 0 || path.rfind("/providers/", 0) == 0;
     r.upload = scoped && n > 0 && path.find("/models") == S::npos;
@@ -35,7 +37,9 @@ static int handle(mg_connection *c, void *) {
         auto cap = path.rfind("/admin/", 0) == 0 ? size_t(1048576) : limit;
         if (n > 0 && size_t(n) > cap)
             r.err(413, "Payload too large");
-        else if (n > 0 || !r.header("Transfer-Encoding").empty()) {
+        else if (n > 0)
+            resident = pulse_borrow_body(c, n);
+        if (!r.sent && !resident && (n > 0 || !r.header("Transfer-Encoding").empty())) {
             char buf[32768];
             int got;
             while ((got = mg_read(c, buf, sizeof buf)) > 0) {
@@ -50,14 +54,15 @@ static int handle(mg_connection *c, void *) {
         }
     }
     if (!r.sent) {
-        auto ok = process(r, path, data, false);
+        auto ok = process(r, path, resident ? string_view(resident, size_t(n)) : string_view(data), false);
         if (!ok)
             cerr << "Blood trap " << blood_last_trap_code() << endl;
         if (!r.sent)
             r.err(500, "Request failed");
     }
     if (r.chunked)
-        mg_send_chunk(c, "", 0);
+        r.write_bytes("0\r\n\r\n", 5);
+    pulse_finish_request(c);
     --active;
     req = nullptr;
     return r.status;
@@ -73,10 +78,10 @@ struct Relay {
 static int ws_connect(const mg_connection *cc, void *) {
     auto c = const_cast<mg_connection *>(cc);
     Request r(c);
-    req = &r;
     S path = r.in->local_uri ? r.in->local_uri : "";
     if (path.rfind("/v1/", 0) != 0 && path.rfind("/p/", 0) != 0 && path.rfind("/providers/", 0) != 0)
         return 1;
+    req = &r;
     auto ok = process(r, path, "", true);
     req = nullptr;
     if (!ok || !r.ws)
@@ -220,6 +225,10 @@ int main(int argc, char **argv) {
                           addr.c_str(),
                           "num_threads",
                           threads.c_str(),
+                          "max_request_size",
+                          "49152",
+                          "connection_queue",
+                          "512",
                           "tcp_nodelay",
                           "1",
                           "enable_keep_alive",
@@ -236,6 +245,11 @@ int main(int argc, char **argv) {
                           "no",
                           nullptr};
     mg_callbacks cb{};
+    // The gateway owns the entire HTTP namespace. Its Blood dispatch performs
+    // authorization before forwarding. Upgrade negotiation stays in CivetWeb.
+    cb.begin_request = [](mg_connection *c) {
+        return mg_get_header(c, "Upgrade") ? 0 : handle(c, nullptr);
+    };
     cb.init_thread = [](const mg_context *, int) -> void * {
         blood_thread_enter();
         return nullptr;

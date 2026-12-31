@@ -49,7 +49,7 @@ jobs:
               select(.head_repository.full_name==$repo and .head_branch=="main"
                 and .path==".github/workflows/portability.yml" and .event=="workflow_dispatch") | .head_sha')
             git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
-            git diff --exit-code "$commit" "$GITHUB_SHA" -- src native graphics web package.blood build.py CMakeLists.txt
+            git diff --exit-code "$commit" "$GITHUB_SHA" -- src native graphics web package.blood build.py CMakeLists.txt tools/civet.py tools/unix-release.sh
             gh api "$api/jobs" | jq -e --arg name "$target" 'any(.jobs[]; .name==$name and .conclusion=="success")'
             info=$(gh api "$api/artifacts" | jq -ec --arg name "pulse-$target" '
               [.artifacts[] | select(.name==$name and .expired==false)] | select(length==1) | .[0]')

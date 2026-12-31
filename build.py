@@ -1,6 +1,7 @@
 """Python 3.12+. Run from any directory. No node or Rust toolchain required."""
 
 import os, sys, tarfile, subprocess, hashlib, urllib.request, shutil
+from tools import civet
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
@@ -33,6 +34,8 @@ if not (out / "civetweb-1.16/src/civetweb.c").exists():
             filter="data",
         )
 
+
+civet.prepare(out / "civetweb-1.16/src")
 
 def run(*args, cwd=root):
     subprocess.run(args, cwd=cwd, check=True)

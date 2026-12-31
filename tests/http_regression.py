@@ -1,0 +1,209 @@
+"""Wire-level HTTP/1.1 checks. No client connection pooling or automatic retries."""
+
+import asyncio
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+
+from aiohttp import web
+from integration import EXE, ROOT, free_port
+
+HOST = "127.0.0.1"
+SHORT = b"ok\x00ok"
+
+
+async def mock(req):
+    data = await req.read()
+    headers = {
+        "X-Auth": req.headers.get("Authorization", ""),
+        "X-Session": req.headers.get("X-Session-Id", ""),
+    }
+    if req.path in ("/chunks", "/cut"):
+        resp = web.StreamResponse(headers=headers)
+        if req.path == "/cut":
+            resp.content_length = 100
+            resp.force_close()
+        else:
+            resp.enable_chunked_encoding()
+        await resp.prepare(req)
+        await resp.write(b"abc")
+        if req.path == "/cut":
+            req.transport.close()
+        else:
+            await resp.write(b"def")
+        return resp
+    return web.Response(body=data or SHORT, headers=headers)
+
+
+def request(path="/p/a/echo", key="one", sid="default", method="POST", data=b""):
+    headers = (
+        f"{method} {path} HTTP/1.1\r\nHost: {HOST}\r\nAuthorization: Bearer {key}\r\n"
+        f"X-Session-Id: {sid}\r\nContent-Type: application/json\r\n"
+        f"Content-Length: {len(data)}\r\n\r\n"
+    )
+    return headers.encode("ascii") + data
+
+
+async def response(reader, status=200, head=False):
+    # Keep unread bytes on this reader for the next pipelined response.
+    line, *fields = (await reader.readuntil(b"\r\n\r\n"))[:-4].decode("latin1").split("\r\n")
+    assert line.startswith(f"HTTP/1.1 {status} "), line
+    headers = {}
+    for field in fields:
+        name, value = field.split(":", 1)
+        name = name.lower()
+        if name in ("content-length", "transfer-encoding"):
+            assert name not in headers, fields
+        headers[name] = value.strip()
+    if "content-length" in headers:
+        assert "transfer-encoding" not in headers
+        length = int(headers["content-length"])
+        return headers, b"" if head else await reader.readexactly(length)
+    assert headers.get("transfer-encoding") == "chunked" and not head
+    body = bytearray()
+    while True:
+        n = int(await reader.readuntil(b"\r\n"), 16)
+        body.extend(await reader.readexactly(n))
+        assert await reader.readexactly(2) == b"\r\n"
+        if not n:
+            return headers, bytes(body)
+
+
+async def exercise(port):
+    clients = []
+    try:
+        for _ in range(6):
+            clients.append(await asyncio.open_connection(HOST, port))
+        # Six live connections must all make progress on two workers. With
+        # per-connection worker ownership the first pair expires before round 2.
+        for turn in range(3):
+            for i, (_, writer) in enumerate(clients):
+                lane, key = ("a", "one") if (i + turn) % 2 == 0 else ("b", "two")
+                writer.write(request(f"/p/{lane}/echo", key, f"{turn}-{i}", data=SHORT))
+            for i, (reader, _) in enumerate(clients):
+                headers, body = await response(reader)
+                lane = "ab"[(i + turn) % 2]
+                assert headers["x-auth"] == f"Bearer upstream-{lane}"
+                assert headers["x-session"] == f"{turn}-{i}" and body == SHORT
+        print("PASS keep-alive fairness, credentials and session isolation")
+
+        reader, writer = clients[0]
+        writer.write(
+            request(method="HEAD") + request(key="invalid", method="HEAD")
+            + request(data=b"first") + request("/p/b/chunks", "two") + request(data=b"last")
+        )
+        headers, _ = await response(reader, head=True)
+        assert headers.get("content-length") == str(len(SHORT))
+        await response(reader, status=401, head=True)
+        headers, body = await response(reader)
+        assert headers.get("content-length") == "5" and body == b"first"
+        headers, body = await response(reader)
+        assert headers.get("transfer-encoding") == "chunked" and body == b"abcdef"
+        assert (await response(reader))[1] == b"last"
+        print("PASS pipelined HEAD, fixed and chunked replies, rejected credential")
+
+        for size in (32768, 180000):
+            raw = b'{ "model":"fast", "content":"fast ' + b"x" * size + b'" }'
+            for path in ("/p/a/echo", "/v1/chat/completions"):
+                packet = request(path, data=raw)
+                step = len(packet) if size == 32768 else 4093
+                for pos in range(0, len(packet), step):
+                    writer.write(packet[pos : pos + step])
+                    await writer.drain()
+                expected = raw if path.startswith("/p/") else raw.replace(b"fast", b"pro", 1)
+                assert (await response(reader))[1] == expected
+        print("PASS buffered and fragmented uploads, byte-preserving alias rewrite")
+
+        writer.write(request("/p/a/cut"))
+        try:
+            await response(reader)
+        except (asyncio.IncompleteReadError, ConnectionResetError):
+            pass
+        else:
+            raise AssertionError("upstream truncation reported as complete")
+        # A process crash would also close the socket.
+        reader, writer = clients[1]
+        writer.write(request())
+        assert (await response(reader))[1] == SHORT
+        print("PASS upstream truncation does not produce a complete response")
+
+        # Keep the write side open. Neither rejection may wait for more bytes.
+        reader, writer = await asyncio.open_connection(HOST, port)
+        clients.append((reader, writer))
+        writer.write(b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Large: " + b"x" * 16384)
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=2)
+        assert head.startswith((b"HTTP/1.0 413 ", b"HTTP/1.1 413 ")), head
+        print("PASS oversized unfinished request header rejected immediately")
+
+        reader, writer = await asyncio.open_connection(HOST, port)
+        clients.append((reader, writer))
+        writer.write(
+            b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
+            b"Authorization: Bearer one\r\nExpect: 100-continue\r\n"
+            b"Content-Length: %d\r\n\r\n" % (70 * 1024**2)
+        )
+        await asyncio.wait_for(response(reader, status=413), timeout=2)
+        try:
+            trailing = await asyncio.wait_for(reader.read(1), timeout=2)
+            assert trailing == b"", trailing
+        except ConnectionResetError:
+            pass
+        print("PASS oversized Expect upload rejected and connection closed")
+    finally:
+        for _, writer in clients:
+            writer.close()
+        await asyncio.gather(*(w.wait_closed() for _, w in clients), return_exceptions=True)
+
+
+async def suite():
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", mock)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        upstream = free_port()
+        await web.TCPSite(runner, HOST, upstream).start()
+        port = free_port()
+        cfg = dict(
+            listen=HOST, port=port, reload_secs=0, default_provider="a",
+            providers=[
+                dict(name=name, api_key=f"upstream-{name}", session_header="X-Session-Id",
+                     base_url=f"http://{HOST}:{upstream}", proxy_no_proxy=HOST)
+                for name in ("a", "b")
+            ],
+            client_keys=[dict(key=k, label=k) for k in ("one", "two")],
+            model_aliases={"fast": {"provider": "a", "model": "pro"}},
+        )
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as td:
+            path = Path(td) / "test.json"
+            path.write_text(json.dumps(cfg))
+            proc = subprocess.Popen([str(EXE), "--config", str(path), "--threads", "2"], cwd=td)
+            try:
+                for _ in range(150):
+                    if proc.poll() is not None:
+                        raise RuntimeError("Pulse exited before startup")
+                    try:
+                        _, probe = await asyncio.open_connection(HOST, port)
+                    except OSError:
+                        await asyncio.sleep(0.04)
+                        continue
+                    probe.close()
+                    await probe.wait_closed()
+                    break
+                else:
+                    raise TimeoutError("Pulse did not listen")
+                await asyncio.wait_for(exercise(port), timeout=15)
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+    finally:
+        await runner.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(suite())
