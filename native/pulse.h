@@ -111,6 +111,7 @@ typedef struct Req {
     Json *cfg, *p; /* normalized config, selected provider */
     const char *raw, *path, *method, *client, *body, *url, *name, *model, *sid, *project, *proxy,
         *bypass;
+    char *owned_body; /* large and chunked uploads, released at the request boundary */
     size_t len;
     u64 start, revision, ttft;
     bool sent, chunked, stats, http1, scoped, cleanup_failed, upgrade, sse, event_finished,

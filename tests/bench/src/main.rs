@@ -325,6 +325,7 @@ async fn measure(
         max_ns = max_ns.max(sample.max_ns);
         drained += sample.drained;
     }
+    let elapsed = start.elapsed().as_secs_f64();
     latencies.sort_unstable();
     let count = latencies.len();
     let percentile = |p: usize| {
@@ -336,7 +337,8 @@ async fn measure(
     let cores = (after - before) / cpu_interval;
     Ok(json!({
         "concurrency":n, "clients_with_completions":active, "success":count, "errors":errors,
-        "reconnects":reconnects,"drained":drained, "rps":rps, "p50_ms":percentile(50),
+        "reconnects":reconnects,"drained":drained, "rps":rps,
+        "wall_seconds": elapsed, "effective_rps":count as f64 / elapsed, "p50_ms":percentile(50),
         "p99_ms":percentile(99), "max_ms":max_ns as f64/1e6,
         "cpu_cores":gw.map(|_|cores), "cpu_ms_per_request":gw.filter(|_|count>0).map(|_|1000.*cores/rps),
         "cpu_sample_seconds":cpu_interval
@@ -371,7 +373,8 @@ async fn main() -> Result<()> {
             row["p50_ms"].as_f64().unwrap_or_default(),row["p99_ms"].as_f64().unwrap_or_default(),
             row["max_ms"].as_f64().unwrap_or_default(),row["cpu_ms_per_request"].as_f64().unwrap_or_default(),
             row["cpu_cores"].as_f64().unwrap_or_default(),row["errors"]);
-        failed |= row["errors"] != 0 || row["success"] == 0;
+        failed |= row["errors"] != 0 || row["success"] == 0
+            || row["clients_with_completions"] != row["concurrency"] || row["reconnects"] != 0;
         cases.push(row);
         let report = json!({"os":std::env::consts::OS, "arch":std::env::consts::ARCH,
             "workers":std::thread::available_parallelism()?.get(), "warmup":options.warmup,

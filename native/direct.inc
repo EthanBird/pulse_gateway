@@ -14,6 +14,7 @@ typedef struct Direct {
     CURL *connection;
     curl_socket_t fd;
     u64 revision, last;
+    bool proxied;
     char authority[320], provider[65];
     char buffer[65536];
 } Direct;
@@ -30,10 +31,14 @@ static bool direct_ready(Req *r, const char *authority) {
     Direct *d = local;
     if (!d)
         return false;
+    /* Environment proxy decisions are stable for a configuration snapshot.
+     * Don't open an extra connection to the proxy on every HTTP request. */
+    bool same = d->revision == r->revision && eq(d->authority, authority) && eq(d->provider, r->name);
+    if (same && d->proxied)
+        return false;
     if (d->connection) {
         u64 age = micros() - d->last;
-        if (d->revision == r->revision && age < 30000000 && eq(d->authority, authority) &&
-            eq(d->provider, r->name)) {
+        if (same && age < 30000000) {
             /* No unread bytes are valid between responses, including EOF. */
 #ifdef _WIN32
             WSAPOLLFD p = {d->fd, POLLRDNORM, 0};
@@ -67,8 +72,13 @@ static bool direct_ready(Req *r, const char *authority) {
     if (*r->bypass)
         DIRECT_OPT(NOPROXY, r->bypass);
     long proxy = 1;
-    if (curl_easy_perform(h) || curl_easy_getinfo(h, CURLINFO_USED_PROXY, &proxy) || proxy ||
-        curl_easy_getinfo(h, CURLINFO_ACTIVESOCKET, &d->fd) || d->fd == CURL_SOCKET_BAD)
+    if (curl_easy_perform(h) || curl_easy_getinfo(h, CURLINFO_USED_PROXY, &proxy))
+        goto fail;
+    d->revision = r->revision;
+    strcpy(d->authority, authority);
+    strcpy(d->provider, r->name);
+    d->proxied = proxy != 0;
+    if (d->proxied || curl_easy_getinfo(h, CURLINFO_ACTIVESOCKET, &d->fd) || d->fd == CURL_SOCKET_BAD)
         goto fail;
 #undef DIRECT_OPT
 #ifdef _WIN32
@@ -85,9 +95,6 @@ static bool direct_ready(Req *r, const char *authority) {
     if (setsockopt(d->fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout) ||
         setsockopt(d->fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof timeout))
         goto fail;
-    d->revision = r->revision;
-    strcpy(d->authority, authority);
-    strcpy(d->provider, r->name);
     return true;
 fail:
     direct_close();

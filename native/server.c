@@ -152,7 +152,11 @@ bool read_body(Req *r, size_t cap) {
             r->len = (size_t)len;
             return true;
         }
-        char *b = alloc_mem((size_t)len + 1);
+        char *b = len < 16384 ? alloc_mem((size_t)len + 1) : (r->owned_body = malloc((size_t)len + 1));
+        if (!b) {
+            error_reply(r, 503, "Upload buffer unavailable");
+            return false;
+        }
         while (r->len < (size_t)len) {
             int got = mg_read(r->c, b + r->len, (size_t)len - r->len);
             if (got <= 0) {
@@ -166,22 +170,36 @@ bool read_body(Req *r, size_t cap) {
         return true;
     }
     char buf[16384];
-    Buf b = {0};
+    /* Resizing in the request arena would retain each old buffer until
+     * completion. A 64 MiB chunked upload must not occupy 256 MiB. */
+    size_t capacity = 0;
     int got;
     while ((got = mg_read(r->c, buf, sizeof buf)) > 0) {
-        if (b.len + (size_t)got > cap) {
+        if ((size_t)got > cap - r->len) {
             error_reply(r, 413, "Payload too large");
             return false;
         }
-        append(&b, buf, (size_t)got);
+        if (r->len + (size_t)got > capacity) {
+            capacity = capacity ? 2 * capacity : sizeof buf;
+            if (capacity > cap)
+                capacity = cap;
+            char *b = realloc(r->owned_body, capacity + 1);
+            if (!b) {
+                error_reply(r, 503, "Upload buffer unavailable");
+                return false;
+            }
+            r->owned_body = b;
+        }
+        memcpy(r->owned_body + r->len, buf, (size_t)got);
+        r->len += (size_t)got;
     }
     if (got < 0) {
         error_reply(r, 400, "Incomplete body");
         return false;
     }
-    if (b.len) {
-        r->body = b.data;
-        r->len = b.len;
+    if (r->len) {
+        r->owned_body[r->len] = 0;
+        r->body = r->owned_body;
     }
     return true;
 }
@@ -287,6 +305,7 @@ static int handle(struct mg_connection *c) {
         error_reply(&r, 502, "Upstream request failed");
     if (r.chunked)
         write_raw(&r, "0\r\n\r\n", 5);
+    free(r.owned_body);
     pulse_finish_request(c, console);
     config_release(s);
     atomic_fetch_sub(&active, 1);
@@ -299,7 +318,7 @@ static void thread_exit(const struct mg_context *ctx, int kind, void *data) {
     (void)data;
     transport_exit();
 }
-static int default_threads(void) {
+static int available_cpus(void) {
 #ifdef _WIN32
     SYSTEM_INFO info;
     GetSystemInfo(&info);
@@ -317,10 +336,12 @@ static int default_threads(void) {
     }
 #endif
 #endif
-    return n < 4 ? 4 : n > 8 ? 8 : n;
+    return n > 0 ? n : 1;
 }
 static int run(int argc, char **argv) {
-    int workers = default_threads();
+    int cpus = available_cpus();
+    int workers = cpus < 4 ? 4 : cpus > 8 ? 8 : cpus;
+    ws_init(cpus);
     for (int i = 1; i < argc; i++) {
         if (eq(argv[i], "--config") && i + 1 < argc)
             config_file = argv[++i];

@@ -38,8 +38,11 @@ async def mock(req):
 
 
 def request(path="/p/a/echo", key="one", sid="default", method="POST", data=b""):
-    auth = ("X-Pulse-UI: 1\r\nX-Pulse-Admin: admin-test" if path.startswith("/admin/")
-            else f"Authorization: Bearer {key}")
+    auth = (
+        "X-Pulse-UI: 1\r\nX-Pulse-Admin: admin-test"
+        if path.startswith("/admin/")
+        else f"Authorization: Bearer {key}"
+    )
     headers = (
         f"{method} {path} HTTP/1.1\r\nHost: {HOST}\r\n{auth}\r\n"
         f"X-Session-Id: {sid}\r\nContent-Type: application/json\r\n"
@@ -50,7 +53,9 @@ def request(path="/p/a/echo", key="one", sid="default", method="POST", data=b"")
 
 async def response(reader, status=200, head=False):
     # Keep unread bytes on this reader for the next pipelined response.
-    line, *fields = (await reader.readuntil(b"\r\n\r\n"))[:-4].decode("latin1").split("\r\n")
+    line, *fields = (
+        (await reader.readuntil(b"\r\n\r\n"))[:-4].decode("latin1").split("\r\n")
+    )
     assert line.startswith(f"HTTP/1.1 {status} "), line
     headers = {}
     for field in fields:
@@ -93,8 +98,11 @@ async def exercise(port):
 
         reader, writer = clients[0]
         writer.write(
-            request(method="HEAD") + request(key="invalid", method="HEAD")
-            + request(data=b"first") + request("/p/b/chunks", "two") + request(data=b"last")
+            request(method="HEAD")
+            + request(key="invalid", method="HEAD")
+            + request(data=b"first")
+            + request("/p/b/chunks", "two", data=SHORT)
+            + request(data=b"last")
         )
         headers, _ = await response(reader, head=True)
         assert headers.get("content-length") == str(len(SHORT))
@@ -114,32 +122,43 @@ async def exercise(port):
                 for pos in range(0, len(packet), step):
                     writer.write(packet[pos : pos + step])
                     await writer.drain()
-                expected = raw if path.startswith("/p/") else raw.replace(b"fast", b"pro", 1)
+                expected = (
+                    raw if path.startswith("/p/") else raw.replace(b"fast", b"pro", 1)
+                )
                 assert (await response(reader))[1] == expected
         print("PASS buffered and fragmented uploads, byte-preserving alias rewrite")
 
         # Put the edit beyond the first upload buffer, with both a long suffix
         # and a closing brace immediately after it. Only the first model changes.
         pad = b"x" * (70 * 1024)
-        start = b'{\r\n "stream": false, "messages":[{"content":"tiny tiny ' + pad + b'"}],\n'
+        start = (
+            b'{\r\n "stream": false, "messages":[{"content":"tiny tiny '
+            + pad
+            + b'"}],\n'
+        )
         for field, suffix in (
-            (br'"mo\u0064el"', b', "model": "tiny", "tail":"' + pad + b'"}\n'),
-            (b'"model"', b'}\n'),
+            (rb'"mo\u0064el"', b', "model": "tiny", "tail":"' + pad + b'"}\n'),
+            (b'"model"', b"}\n"),
         ):
-            prefix = start + field + b' :\t'
+            prefix = start + field + b" :\t"
             raw = prefix + b'"tiny"' + suffix
             writer.write(request("/v1/chat/completions", data=raw))
             _, body = await response(reader)
             assert body == prefix + b'"expanded-model-v2"' + suffix, field
-        print("PASS longer late alias rewrite, escaped key and intact surrounding bytes")
+        print(
+            "PASS longer late alias rewrite, escaped key and intact surrounding bytes"
+        )
 
-        writer.write(request("/p/a/cut"))
-        try:
-            await response(reader)
-        except (asyncio.IncompleteReadError, ConnectionResetError):
-            pass
-        else:
-            raise AssertionError("upstream truncation reported as complete")
+        for payload in (SHORT, b""):
+            cut_reader, cut_writer = await asyncio.open_connection(HOST, port)
+            clients.append((cut_reader, cut_writer))
+            cut_writer.write(request("/p/a/cut", data=payload))
+            try:
+                await response(cut_reader)
+            except (asyncio.IncompleteReadError, ConnectionResetError):
+                pass
+            else:
+                raise AssertionError("upstream truncation reported as complete")
         # A process crash would also close the socket.
         reader, writer = clients[1]
         writer.write(request())
@@ -177,10 +196,14 @@ async def exercise(port):
         assert (await response(proxy_reader))[1] == SHORT
         reader, writer = await asyncio.open_connection(HOST, port)
         clients.append((reader, writer))
-        writer.write(request("/admin/oauth/status", data=b'{"auth":"agy","name":"offline"}'))
+        writer.write(
+            request("/admin/oauth/status", data=b'{"auth":"agy","name":"offline"}')
+        )
         assert json.loads((await response(reader))[1])["status"] == "disconnected"
         await asyncio.sleep(3.25)
-        assert not reader.at_eof(), "admin connection closed before the next console poll"
+        assert not reader.at_eof(), (
+            "admin connection closed before the next console poll"
+        )
         writer.write(request("/admin/providers/test", data=b'{"name":"offline"}'))
         result = json.loads((await response(reader))[1])
         assert result["ok"] and result["models"] == ["offline-model"], result
@@ -188,11 +211,15 @@ async def exercise(port):
             assert await asyncio.wait_for(proxy_reader.read(1), timeout=2) == b""
         except ConnectionResetError:
             pass
-        print("PASS admin socket survives a polling interval while an idle proxy socket expires")
+        print(
+            "PASS admin socket survives a polling interval while an idle proxy socket expires"
+        )
     finally:
         for _, writer in clients:
             writer.close()
-        await asyncio.gather(*(w.wait_closed() for _, w in clients), return_exceptions=True)
+        await asyncio.gather(
+            *(w.wait_closed() for _, w in clients), return_exceptions=True
+        )
 
 
 async def suite():
@@ -229,9 +256,54 @@ async def suite():
             release.set()
             for _, writer in clients:
                 writer.close()
-            await asyncio.gather(*(w.wait_closed() for _, w in clients), return_exceptions=True)
+            await asyncio.gather(
+                *(w.wait_closed() for _, w in clients), return_exceptions=True
+            )
+
+    first_chunk = asyncio.Event()
+
+    async def stream_upload(req):
+        size = len(await req.content.readexactly(65536))
+        first_chunk.set()
+        async for chunk in req.content.iter_chunked(65536):
+            size += len(chunk)
+        return web.Response(text=str(size))
+
+    async def verify_upload(port):
+        reader, writer = await asyncio.open_connection(HOST, port)
+        try:
+            size = 2**20
+            writer.write(
+                request("/p/a/upload").replace(
+                    b"Content-Length: 0",
+                    b"Expect: 100-continue\r\nContent-Length: %d" % size,
+                )
+            )
+            ack = await reader.readuntil(b"\r\n\r\n")
+            assert ack == b"HTTP/1.1 100 Continue\r\n\r\n", ack
+            block = b"x" * 131072
+            writer.write(block)
+            await writer.drain()
+            # No client bytes beyond this point until the upstream saw data.
+            await asyncio.wait_for(first_chunk.wait(), timeout=4)
+            for _ in range(7):
+                writer.write(block)
+                await writer.drain()
+            assert (await response(reader))[1] == str(size).encode()
+            print("PASS Expect handshake and streaming fixed-length upload")
+            packet = request().replace(
+                b"Content-Length: 0", b"Transfer-Encoding: chunked"
+            )
+            writer.write(packet + (b"20000\r\n" + block + b"\r\n") * 4 + b"0\r\n\r\n")
+            await writer.drain()
+            assert (await response(reader))[1] == block * 4
+            print("PASS chunked upload with a fragmented body")
+        finally:
+            writer.close()
+            await writer.wait_closed()
 
     app = web.Application()
+    app.router.add_post("/upload", stream_upload)
     app.router.add_post("/hold", hold)
     app.router.add_route("*", "/{path:.*}", mock)
     runner = web.AppRunner(app)
@@ -241,13 +313,29 @@ async def suite():
         await web.TCPSite(runner, HOST, upstream).start()
         port = free_port()
         cfg = dict(
-            listen=HOST, port=port, reload_secs=0, default_provider="a",
+            listen=HOST,
+            port=port,
+            reload_secs=0,
+            default_provider="a",
             providers=[
-                dict(name=name, api_key=f"upstream-{name}", session_header="X-Session-Id",
-                     base_url=f"http://{HOST}:{upstream}", proxy_no_proxy=HOST)
+                dict(
+                    name=name,
+                    api_key=f"upstream-{name}",
+                    session_header="X-Session-Id",
+                    base_url=f"http://{HOST}:{upstream}",
+                    proxy_no_proxy=HOST,
+                )
                 for name in ("a", "b")
-            ] + [dict(name="offline", base_url="demo://offline", models=["offline-model"])],
-            client_keys=[dict(key=("${PULSE_TEST_KEY}" if k == "one" else k), label=k) for k in ("one", "two")],
+            ]
+            + [
+                dict(
+                    name="offline", base_url="demo://offline", models=["offline-model"]
+                )
+            ],
+            client_keys=[
+                dict(key=("${PULSE_TEST_KEY}" if k == "one" else k), label=k)
+                for k in ("one", "two")
+            ],
             model_aliases={
                 "fast": {"provider": "a", "model": "pro"},
                 "tiny": {"provider": "a", "model": "expanded-model-v2"},
@@ -256,8 +344,13 @@ async def suite():
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as td:
             path = Path(td) / "test.json"
             path.write_text(json.dumps(cfg))
-            proc = subprocess.Popen([str(EXE), "--config", str(path), "--threads", "2"], cwd=td,
-                                    env=dict(os.environ, PULSE_ADMIN_TOKEN="admin-test", PULSE_TEST_KEY="one"))
+            proc = subprocess.Popen(
+                [str(EXE), "--config", str(path), "--threads", "2"],
+                cwd=td,
+                env=dict(
+                    os.environ, PULSE_ADMIN_TOKEN="admin-test", PULSE_TEST_KEY="one"
+                ),
+            )
             try:
                 for _ in range(150):
                     if proc.poll() is not None:
@@ -272,6 +365,7 @@ async def suite():
                     break
                 else:
                     raise TimeoutError("Pulse did not listen")
+                await asyncio.wait_for(verify_upload(port), timeout=12)
                 await asyncio.wait_for(exercise(port), timeout=15)
                 await asyncio.wait_for(queued_request(port), timeout=15)
             finally:

@@ -35,6 +35,7 @@ void config_release(Snapshot *s);
 const char *identify(Req *r);
 Json *lookup_provider(Snapshot *s, const char *name);
 void transport_exit(void);
+void ws_init(int cpus);
 const char *stats_text(void);
 bool send_head(Req *r, int status, const char *type, int64_t n, const char *body);
 bool write_raw(Req *r, const void *p, size_t n);

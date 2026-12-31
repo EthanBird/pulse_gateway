@@ -160,18 +160,18 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           python - <<'PY'
-          import base64, hashlib, json, os
+          import base64, hashlib, json, os, zlib
           from pathlib import Path
           for path in sorted(Path("build/results").glob("*.json")):
               data = json.loads(path.read_bytes())
               raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-              encoded = base64.b64encode(raw).decode("ascii")
+              encoded = base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
               size = 1024
               chunks = (len(encoded) + size - 1) // size
               key = f"{os.environ['TARGET']} {path.name}"
               print("PULSE_JSON_SHA256", key, hashlib.sha256(raw).hexdigest())
               for i in range(chunks):
-                  print("PULSE_JSON", key, f"{i+1}/{chunks}", encoded[i*size:(i+1)*size])
+                  print("PULSE_JSON_ZLIB", key, f"{i+1}/{chunks}", encoded[i*size:(i+1)*size])
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}

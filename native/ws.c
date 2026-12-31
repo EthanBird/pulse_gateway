@@ -20,7 +20,13 @@ static bool blocked(void) { return errno == EWOULDBLOCK || errno == EAGAIN; }
 static bool interrupted(void) { return errno == EINTR; }
 #endif
 
-enum { HISTORY_LIMIT = 4 * 1024 * 1024, POOL_SIZE = 32, SHARDS = 4, PER_SHARD = 256 };
+enum {
+    HISTORY_LIMIT = 4 * 1024 * 1024,
+    POOL_SIZE = 32,
+    SHARDS = 4,
+    SESSION_LIMIT = 1024,
+    PER_SHARD = SESSION_LIMIT / 2
+};
 typedef curl_socket_t Socket;
 
 // Memory crossing an arena boundary is always owned, including all partial
@@ -1039,6 +1045,10 @@ typedef struct {
 static Mutex shard_mutex = MUTEX_INIT;
 static Shard shards[SHARDS];
 static bool shutdown_requested;
+/* Written once before starting the HTTP workers. Fewer wakeups on small
+ * instances, with the same total admission limit in both configurations. */
+static int shard_count = SHARDS;
+void ws_init(int cpus) { shard_count = cpus <= 2 ? 2 : SHARDS; }
 
 static bool init_wake(Socket fd[2]) {
 #ifdef _WIN32
@@ -1175,10 +1185,10 @@ static bool ensure_shard(Shard *worker) {
 static bool handoff(Req *r, Session *s) {
     lock(&shard_mutex);
     Shard *w = &shards[0];
-    for (int i = 1; i < SHARDS; ++i)
+    for (int i = 1; i < shard_count; ++i)
         if (shards[i].load < w->load)
             w = &shards[i];
-    if (shutdown_requested || w->load == PER_SHARD || !ensure_shard(w)) {
+    if (shutdown_requested || w->load >= SESSION_LIMIT / shard_count || !ensure_shard(w)) {
         unlock(&shard_mutex);
         return false;
     }
@@ -1270,13 +1280,13 @@ void ws_tick(bool shutdown) {
     if (shutdown) {
         lock(&shard_mutex);
         shutdown_requested = true;
-        for (int i = 0; i < SHARDS; ++i)
+        for (int i = 0; i < shard_count; ++i)
             if (shards[i].running) {
                 shards[i].stop = true;
                 wake(&shards[i]);
             }
         unlock(&shard_mutex);
-        for (int i = 0; i < SHARDS; ++i)
+        for (int i = 0; i < shard_count; ++i)
             if (shards[i].running) {
 #ifdef _WIN32
                 WaitForSingleObject(shards[i].thread, INFINITE);

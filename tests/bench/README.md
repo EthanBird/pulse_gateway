@@ -24,6 +24,7 @@ cargo run --locked --release --manifest-path tests/bench/Cargo.toml -- --baselin
 | 字段 | 含义 |
 | --- | --- |
 | `success`、`rps`、`p50_ms`、`p99_ms` | 计时窗口内完成且校验通过的请求数、每秒成功数和端到端延迟分位数 |
+| `wall_seconds`、`effective_rps` | 从预热结束到所有客户端排空并回收的秒数，以及窗口内成功数除以该时长。该统计包含等待尾部请求的时间，排除排序和网关进程启动时间。所有客户端均须有成功响应且没有重连，否则此次测试失败 |
 | `clients_with_completions` | 窗口内至少收到过一个有效响应的客户端数。远小于 `concurrency` 时，部分连接可能一直在等待可用工作线程 |
 | `drained`、`max_ms` | 停止发起新请求后才成功返回的请求数，以及包含这些请求的最大延迟。单请求超时 30 秒 |
 | `errors`、`reconnects` | 包括预热阶段在内的错误数和检测到连接关闭的次数。任一点出现错误或没有成功样本，程序以非零状态结束 |

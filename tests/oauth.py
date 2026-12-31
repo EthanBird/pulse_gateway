@@ -306,8 +306,8 @@ async def exercise(http, base, config, identity, busy):
         before = identity.calls["openai", "models"]
         probes = await asyncio.gather(*(admin("providers/test", {"name": name}) for _ in range(3)))
         if auth == "openai":
-            # Blood retries the C ABI read with a larger buffer. This must not
-            # issue another upstream HTTP request for the same admin probe.
+            # Even for long catalogs, each concurrent admin probe must make
+            # exactly one upstream request.
             assert len(json.dumps(CATALOG).encode()) > 256
             assert identity.calls["openai", "models"] == before + len(probes)
         for probe in probes:
