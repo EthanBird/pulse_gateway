@@ -1,0 +1,52 @@
+name: Test systemd installation
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Native release build run ID from main
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, cpu: x86_64}
+          - {runner: ubuntu-24.04-arm, cpu: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify artifact provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_id }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name==$repo and .head_branch=="main" and
+            .path==".github/workflows/portability.yml" and .event=="workflow_dispatch"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-linux-${{ matrix.cpu }}
+          path: build
+          run-id: ${{ inputs.build_id }}
+          github-token: ${{ github.token }}
+      - name: Test install, locked endpoints, persistence and collision protection
+        run: |
+          cp deploy/install.py deploy/pulse-gateway.service demo.json build/
+          sudo python3 -I build/install.py
+          sudo systemctl is-enabled pulse-gateway
+          sudo systemctl restart pulse-gateway
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8126/healthz | jq -e .ok
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8126/v1/models)" = 401
+          test "$(stat -c '%a' /etc/pulse-gateway)" = 700
+          if sudo python3 -I build/install.py; then exit 1; fi
+          sudo systemctl is-active pulse-gateway
+          sudo systemctl disable --now pulse-gateway
