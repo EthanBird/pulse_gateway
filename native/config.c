@@ -386,7 +386,7 @@ const char *config_apply(Req *r, const char *raw, bool save) {
     s->cfg = clone_json(s->original);
     const char *err = normalize(s);
     if (!*err)
-        index_models(s);
+        index_routes(s);
     arena_keep(&s->pages);
     if (*err) {
         destroy(s);

@@ -26,6 +26,11 @@ typedef struct Snapshot {
     Client *clients;
     size_t count;
     Json *providers[256];
+    /* Pointers into this snapshot only. Immutable after publication. */
+    struct ProviderPlan *plans[256];
+    Json *default_target, *aliases, *published, *prefix_rules;
+    u64 rewrite_limit;
+    bool restricted, ws_bridge;
     ModelEntry *model_index;
     size_t model_mask;
 } Snapshot;
@@ -42,7 +47,7 @@ const char *identify(Req *r);
 Json *lookup_provider(Snapshot *s, const char *name);
 void transport_exit(void);
 void catalog_prepare(Req *r, Json *p);
-void index_models(Snapshot *s);
+void index_routes(Snapshot *s);
 void discovery_reply(Req *r, Json *p, Json *source, u64 start);
 void resolve_model(Req *r, const Json *body);
 void ws_init(int cpus);

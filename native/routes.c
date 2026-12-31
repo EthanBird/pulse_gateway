@@ -157,11 +157,71 @@ static bool allowed_model(const char *id, const char *filter) {
     return true;
 }
 
-void index_models(Snapshot *s) {
+/* The provider list is capped at 128. Use pointer identity to share one
+ * prepared plan across aliases, prefix matches, scoped and exact routes.
+ * Keep auth, session and per-request header interpolation policies distinct. */
+typedef struct ProviderPlan {
+    Json *provider, *fp, *strip, *map, *fixed[2], *templates;
+    const char *name, *proxy, *bypass, *session_header, *auth_header, *auth_value;
+    bool http1, open_code, anthropic, needs_session, supports_ws, forward_auth[2];
+} ProviderPlan;
+
+static bool opencode_go(Json *p);
+
+static ProviderPlan **plan_slot(Snapshot *s, Json *p) {
+    unsigned i = (unsigned)((uintptr_t)p >> 5) & 255;
+    while (s->plans[i] && s->plans[i]->provider != p)
+        i = (i + 1) & 255;
+    return s->plans + i;
+}
+
+static void index_provider(Snapshot *s, Json *p) {
+    Json *fp = get(p, "fp");
+    const char *key = field(p, "api_key");
+    const char *prefix = cJSON_IsString(get(p, "auth_prefix")) ? field(p, "auth_prefix") : "Bearer ";
+    const char *sh = field(p, "session_header");
+    bool supports_ws = *field(p, "ws_path") || *field(p, "ws_base_url");
+    ProviderPlan *plan = alloc_mem(sizeof(*plan));
+    *plan = (ProviderPlan){.provider = p,
+                           .fp = fp,
+                           .strip = get(p, "strip_headers"),
+                           .map = get(p, "header_map"),
+                           .fixed = {get(fp, "static_headers"), get(p, "static_headers")},
+                           .templates = get(p, "header_template"),
+                           .name = field(p, "name"),
+                           .proxy = field(p, "proxy_url"),
+                           .bypass = fallback(field(p, "proxy_no_proxy"), field(p, "no_proxy")),
+                           .session_header = sh,
+                           .auth_header = fallback(field(p, "auth_header"), "authorization"),
+                           .auth_value = *key ? fmt("%s%s", prefix, key) : NULL,
+                           .http1 = flag(p, "http1_only", false),
+                           .open_code = opencode_go(p),
+                           .anthropic = eq(field(p, "protocol"), "anthropic"),
+                           .supports_ws = supports_ws,
+                           .needs_session = *sh || fp || supports_ws || get(p, "header_template")};
+    if (!*field(p, "auth")) {
+        plan->forward_auth[0] = flag(p, "forward_client_auth", !*key && !fp);
+        plan->forward_auth[1] = flag(p, "forward_client_auth", false);
+    }
+    *plan_slot(s, p) = plan;
+}
+
+void index_routes(Snapshot *s) {
+    s->default_target = lookup_provider(s, field(s->cfg, "default_provider"));
+    s->aliases = get(s->cfg, "model_aliases");
+    s->published = get(s->cfg, "models_publish");
+    s->prefix_rules = get(s->cfg, "model_routes");
+    s->restricted = !flag(s->cfg, "model_alias_wildcard", true) &&
+                    (cJSON_GetArraySize(s->published) || cJSON_GetArraySize(s->aliases));
+    s->rewrite_limit = num(s->cfg, "max_rewrite_bytes", 8388608);
+    s->ws_bridge = flag(s->cfg, "ws_http_bridge", false);
     Json *providers = get(s->cfg, "providers"), *p, *it;
     size_t count = 0, cap = 4;
-    cJSON_ArrayForEach(p, providers) if (!flag(p, "disabled", false)) count +=
-        (size_t)cJSON_GetArraySize(get(p, "models"));
+    cJSON_ArrayForEach(p, providers) {
+        index_provider(s, p);
+        if (!flag(p, "disabled", false))
+            count += (size_t)cJSON_GetArraySize(get(p, "models"));
+    }
     if (!count)
         return;
     while (cap < count * 2)
@@ -169,7 +229,7 @@ void index_models(Snapshot *s) {
     s->model_mask = cap - 1;
     s->model_index = alloc_mem(cap * sizeof(ModelEntry));
     memset(s->model_index, 0, cap * sizeof(ModelEntry));
-    Json *def = lookup_provider(s, field(s->cfg, "default_provider"));
+    Json *def = s->default_target;
     cJSON_ArrayForEach(p, providers) {
         if (flag(p, "disabled", false))
             continue;
@@ -196,42 +256,42 @@ static Json *select_route(Req *r, const char *model) {
         r->path = cut ? cut : "/";
         return lookup_provider(r->snap, cut ? copy_n(s, (size_t)(cut - s)) : s);
     }
-    const char *name = field(cfg, "default_provider");
+    Snapshot *s = r->snap;
     r->model = model;
     if (r->probe_provider && *r->probe_provider)
-        return lookup_provider(r->snap, r->probe_provider);
-    Json *aliases = get(cfg, "model_aliases"), *a = get(aliases, model);
+        return lookup_provider(s, r->probe_provider);
+    if (!*model && !s->aliases)
+        return s->default_target;
+    Json *a = s->aliases ? get(s->aliases, model) : NULL;
     if (a) {
         if (get(a, "peak"))
             a = get(a, peak(cfg) ? "peak" : "off_peak");
-        name = fallback(field(a, "provider"), name);
+        const char *name = field(a, "provider");
         r->model = field(a, "model");
-    } else {
-        Json *published = get(cfg, "models_publish");
-        if (*model && !flag(cfg, "model_alias_wildcard", true) &&
-            (cJSON_GetArraySize(published) || cJSON_GetArraySize(aliases)) && !listed(published, model))
-            return NULL;
-        const char *slash = strchr(model, '/');
-        if (slash && slash != model) {
-            Json *p = lookup_provider(r->snap, copy_n(model, (size_t)(slash - model)));
-            if (p) {
-                r->model = slash + 1;
-                return p;
-            }
-        }
-        Json *rule;
-        cJSON_ArrayForEach(rule, get(cfg, "model_routes")) if (starts(model, field(rule, "match"))) {
-            name = fallback(field(rule, "lane"), fallback(field(rule, "provider"), field(rule, "to")));
-            return lookup_provider(r->snap, name);
-        }
-        ModelEntry *entry = find_model(r->snap, model);
-        if (entry && entry->id) {
-            if (!entry->owner)
-                r->status = 409;
-            return entry->owner;
+        return *name ? lookup_provider(s, name) : s->default_target;
+    }
+    if (*model && s->restricted && !listed(s->published, model))
+        return NULL;
+    const char *slash = strchr(model, '/');
+    if (slash && slash != model && slash - model <= 64) {
+        Json *p = lookup_provider(s, copy_n(model, (size_t)(slash - model)));
+        if (p) {
+            r->model = slash + 1;
+            return p;
         }
     }
-    return lookup_provider(r->snap, name);
+    Json *rule;
+    cJSON_ArrayForEach(rule, s->prefix_rules) if (starts(model, field(rule, "match"))) {
+        const char *name =
+            fallback(field(rule, "lane"), fallback(field(rule, "provider"), field(rule, "to")));
+        return lookup_provider(s, name);
+    }
+    ModelEntry *entry = find_model(s, model);
+    if (!entry || !entry->id)
+        return s->default_target;
+    if (!entry->owner)
+        r->status = 409;
+    return entry->owner;
 }
 static void no_route(Req *r) {
     if (r->status == 409)
@@ -385,18 +445,15 @@ void catalog_prepare(Req *r, Json *p) {
         r->url = url_for(p, path, "", false);
 }
 
-void prepare(Req *r, Json *p, bool protect) {
-    Json *fp = get(p, "fp"), *h;
-    r->p = p;
-    r->name = field(p, "name");
-    r->http1 = flag(p, "http1_only", false);
-    r->proxy = field(p, "proxy_url");
-    r->bypass = fallback(field(p, "proxy_no_proxy"), field(p, "no_proxy"));
-    const char *sh = field(p, "session_header");
-    r->sid = (*sh || fp || r->upgrade || *field(p, "ws_path") || *field(p, "ws_base_url") ||
-              get(p, "header_template"))
-                 ? session(r, sh)
-                 : "";
+static void apply_plan(Req *r, const ProviderPlan *plan, bool protect) {
+    Json *fp = plan->fp, *h;
+    r->p = plan->provider;
+    r->name = plan->name;
+    r->http1 = plan->http1;
+    r->proxy = plan->proxy;
+    r->bypass = plan->bypass;
+    const char *sh = plan->session_header;
+    r->sid = plan->needs_session || r->upgrade ? session(r, sh) : "";
     clear_headers(r);
     for (int i = 0; i < r->in->num_headers; i++) {
         const struct mg_header *in = &r->in->http_headers[i];
@@ -408,36 +465,34 @@ void prepare(Req *r, Json *p, bool protect) {
             continue;
         set_header(r, k, in->value);
     }
-    cJSON_ArrayForEach(h, get(p, "strip_headers")) set_header(r, str(h), NULL);
-    const char *key = field(p, "api_key");
-    if (!*field(p, "auth") && flag(p, "forward_client_auth", !protect && !*key && !fp)) {
+    cJSON_ArrayForEach(h, plan->strip) set_header(r, str(h), NULL);
+    if (plan->forward_auth[protect]) {
         if (*header(r, "authorization"))
             set_header(r, "authorization", header(r, "authorization"));
         if (*header(r, "x-api-key"))
             set_header(r, "x-api-key", header(r, "x-api-key"));
     }
-    cJSON_ArrayForEach(h, get(p, "header_map")) if (h->string && *header(r, h->string))
+    cJSON_ArrayForEach(h, plan->map) if (h->string && *header(r, h->string))
         set_header(r, str(h), header(r, h->string));
-    if (eq(field(p, "protocol"), "anthropic"))
+    if (plan->anthropic)
         set_header(r, "anthropic-version", "2023-06-01");
-    if (opencode_go(p))
+    if (plan->open_code)
         set_header(r, "User-Agent", "Pulse-Gateway/0.3.1");
-    Json *levels[] = {fp, p};
     for (int j = 0; j < 2; j++)
-        cJSON_ArrayForEach(h, get(levels[j], "static_headers")) if (h->string)
+        cJSON_ArrayForEach(h, plan->fixed[j]) if (h->string)
             set_header(r, h->string, interpolate(r, str(h), false));
-    cJSON_ArrayForEach(h, get(p, "header_template")) if (h->string)
+    cJSON_ArrayForEach(h, plan->templates) if (h->string)
         set_header(r, h->string, interpolate(r, str(h), true));
     if (*field(fp, "user_agent"))
         set_header(r, "User-Agent", field(fp, "user_agent"));
-    if (*key) {
-        const char *prefix = cJSON_IsString(get(p, "auth_prefix")) ? field(p, "auth_prefix") : "Bearer ";
-        set_header(r, fallback(field(p, "auth_header"), "authorization"), fmt("%s%s", prefix, key));
-    }
+    if (plan->auth_value)
+        set_header(r, plan->auth_header, plan->auth_value);
     if (*sh)
         set_header(r, sh, r->sid);
     cJSON_ArrayForEach(h, get(fp, "session_headers")) set_header(r, str(h), r->sid);
 }
+
+void prepare(Req *r, Json *p, bool protect) { apply_plan(r, *plan_slot(r->snap, p), protect); }
 
 typedef struct Catalog {
     Buf rows;
@@ -519,7 +574,7 @@ static void demo(Req *r) {
 }
 void forward_request(Req *r) {
     r->scoped = starts(r->path, "/p/") || starts(r->path, "/providers/");
-    bool inspect = !r->scoped && r->len <= num(r->cfg, "max_rewrite_bytes", 8388608);
+    bool inspect = !r->scoped && r->len <= r->snap->rewrite_limit;
     Span slot = inspect ? member_span(r->body, r->len, "model") : (Span){0};
     const char *original = span_string(slot);
     Json *p = select_route(r, original);
@@ -561,7 +616,8 @@ void forward_request(Req *r) {
             demo(r);
         return;
     }
-    prepare(r, p, adapt || r->snap->count != 0);
+    const ProviderPlan *plan = *plan_slot(r->snap, p);
+    apply_plan(r, plan, adapt || r->snap->count != 0);
     if (adapt) {
         if (r->upgrade) {
             error_reply(r, 426, "This protocol requires HTTP");
@@ -576,9 +632,9 @@ void forward_request(Req *r) {
             observe(r, status, r->sse ? "SSE" : "HTTP", r->tail.data);
         return;
     }
-    bool supports_ws = *field(p, "ws_base_url") || *field(p, "ws_path");
-    bool ws = r->upgrade || (flag(r->cfg, "ws_http_bridge", false) && supports_ws &&
-                             ends(r->path, "/responses") && inspect && r->len);
+    bool supports_ws = plan->supports_ws;
+    bool ws = r->upgrade ||
+              (r->snap->ws_bridge && supports_ws && ends(r->path, "/responses") && inspect && r->len);
     r->url = url_for(p, r->path, r->model, ws);
     if (!*r->url) {
         error_reply(r, 400, "Invalid destination");
@@ -596,7 +652,7 @@ void forward_request(Req *r) {
         return;
     }
     bool replace = slot.start && !eq(original, r->model);
-    Json *tools = get(get(p, "fp"), "tools");
+    Json *tools = get(plan->fp, "tools");
     const char *body = r->body;
     size_t n = r->len;
     if (inspect && cJSON_GetArraySize(tools)) {
