@@ -1,55 +1,99 @@
-name: Native portability
-on: workflow_dispatch
+name: Native release builds
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Run all native runners or retry one platform
+        default: all
+        type: choice
+        options: [all, windows-x86_64, macos-arm64, linux-x86_64, linux-arm64]
 permissions:
   contents: read
+
 jobs:
-  apple:
-    runs-on: macos-15
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+    steps:
+      - id: select
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          platforms='{"windows-x86_64":"windows-2025","macos-arm64":"macos-15","linux-x86_64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm"}'
+          echo "targets=$(jq -c --arg name "$TARGET" 'to_entries | map(select($name=="all" or .key==$name))' <<<"$platforms")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: matrix
+    name: ${{ matrix.target.key }}
+    runs-on: ${{ matrix.target.value }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.matrix.outputs.targets) }}
+    env:
+      PYTHONUTF8: '1'
+      BLOOD_CPU: generic
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: |
-          brew install llvm lld curl openssl@3
-          curl -fsSL https://blood-lang.org/install.sh -o "$RUNNER_TEMP/install.sh"
-          sh "$RUNNER_TEMP/install.sh" --version 0.0.28
-          export PATH="$HOME/.blood/bin:$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
-          python build.py "-DCMAKE_PREFIX_PATH=$(brew --prefix curl);$(brew --prefix openssl@3)"
+      - name: Install pinned compiler and test dependencies
+        run: |
+          python tools/ci_blood.py ${{ matrix.target.key }}
           python -m pip install -r tests/requirements.txt
-          python tests/integration.py
-  windows:
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - shell: pwsh
+      - if: runner.os != 'Windows'
+        name: Compile native Blood core and WebAssembly
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            brew list --versions llvm >/dev/null || brew install llvm
+            brew list --versions lld >/dev/null || brew install lld
+            brew list --versions openssl@3 >/dev/null || brew install openssl@3
+            export PATH="$(brew --prefix lld)/bin:$(brew --prefix llvm)/bin:$PATH"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y clang lld
+          fi
+          blood --version
+          python build.py --core-only
+          curl -fsSL --retry 3 https://curl.se/download/curl-8.24.0.tar.gz -o build/curl.tar.gz
+          echo "879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4  build/curl.tar.gz" | shasum -a 256 -c -
+      - if: runner.os == 'Linux'
+        name: Link static musl binary
+        run: docker run --rm -v "$PWD:/src" -w /src alpine:3.23 sh tools/unix-release.sh
+      - if: runner.os == 'macOS'
+        name: Link with static curl and OpenSSL
+        run: sh tools/unix-release.sh
+      - if: runner.os == 'Windows'
+        name: Build Windows EXE and Blood DLL
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.ps1 -OutFile "$env:RUNNER_TEMP/install.ps1"
-          pwsh -File "$env:RUNNER_TEMP/install.ps1" -Version 0.0.28
-          $env:Path = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\LLVM\bin;$env:Path"
-          vcpkg install curl:x64-windows openssl:x64-windows
+          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          blood --version
+          vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
           python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install -r tests/requirements.txt
-          python tests/integration.py
-  linux:
-    runs-on: ubuntu-latest
-    container: python:3.13-trixie
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          apt-get update
-          apt-get install -y --no-remove cmake clang lld libcurl4-openssl-dev libssl-dev
-          curl -fsSL https://blood-lang.org/install.sh -o /tmp/install.sh
-          sh /tmp/install.sh --version 0.0.28
-          export PATH="$HOME/.blood/bin:$PATH"
-          python build.py
-          python -m pip install -r tests/requirements.txt
-          python tests/integration.py
+          mkdir build/notices
+          Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/*/copyright" | ForEach-Object {
+            Copy-Item $_.FullName ("build/notices/" + $_.Directory.Name + ".txt")
+          }
+      - name: Verify gateway with mock HTTP and WebSocket backends
+        run: python tests/integration.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulse-${{ matrix.target.key }}
+          if-no-files-found: error
+          path: |
+            build/pulse
+            build/pulse.exe
+            build/*.dll
+            build/notices/

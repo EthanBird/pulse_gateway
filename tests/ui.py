@@ -36,9 +36,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / "build") as td, sync_playwright() as
         click("sample")
         click("probe")
         p.locator("#probe button").click()
-        p.wait_for_function(
-            "document.querySelector('#result').textContent.includes('chatcmpl-local')"
-        )
+        p.locator("#result").filter(has_text="chatcmpl-local").wait_for()
         goto("home")
         p.wait_for_selector(".metrics")
         assert p.locator(".metric strong").first.inner_text().strip() == "1"

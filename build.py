@@ -124,6 +124,8 @@ with open(out / "assets.h", "w", encoding="utf-8") as f:
         print("};", file=f)
         entries.append('{"%s","%s",%s,%s}' % (name, mime[ext], symbol, len(b)))
     print("static const Asset assets[]={" + ",\n".join(entries) + "};", file=f)
+if "--core-only" in sys.argv:
+    sys.exit(0)
 run(
     "cmake",
     "-S",
