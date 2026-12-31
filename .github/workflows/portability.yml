@@ -94,10 +94,22 @@ jobs:
           blood --version
           vcpkg install "curl[websockets]:x64-windows" openssl:x64-windows
           python build.py "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake --build build/native --config Release --target pulse_identity_fixture --parallel 2
           mkdir build/notices
           Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/share/*/copyright" | ForEach-Object {
             Copy-Item $_.FullName ("build/notices/" + $_.Directory.Name + ".txt")
           }
+      - if: runner.os == 'Windows'
+        name: Verify Windows desktop OAuth and the embedded admin console
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -c "from pathlib import Path; assert b'PULSE_TEST_PORT' not in Path('build/pulse.exe').read_bytes()"
+          python tests/oauth.py --exe build/pulse_identity_fixture.exe
+          python -m playwright install chromium
+          python tests/desktop_login.py build/pulse_identity_fixture.exe
+          python tests/ui.py
       - name: Verify gateway with mock HTTP and WebSocket backends
         run: python tests/integration.py
       - name: Check catalog, API key storage, provider discovery and native protocols

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -37,8 +38,10 @@ async def mock(req):
 
 
 def request(path="/p/a/echo", key="one", sid="default", method="POST", data=b""):
+    auth = ("X-Pulse-UI: 1\r\nX-Pulse-Admin: admin-test" if path.startswith("/admin/")
+            else f"Authorization: Bearer {key}")
     headers = (
-        f"{method} {path} HTTP/1.1\r\nHost: {HOST}\r\nAuthorization: Bearer {key}\r\n"
+        f"{method} {path} HTTP/1.1\r\nHost: {HOST}\r\n{auth}\r\n"
         f"X-Session-Id: {sid}\r\nContent-Type: application/json\r\n"
         f"Content-Length: {len(data)}\r\n\r\n"
     )
@@ -165,6 +168,27 @@ async def exercise(port):
         except ConnectionResetError:
             pass
         print("PASS oversized Expect upload rejected and connection closed")
+
+        # The console polls every three seconds. Reuse the exact same socket
+        # after that boundary so a client's automatic reconnect cannot hide EOF.
+        proxy_reader, proxy_writer = await asyncio.open_connection(HOST, port)
+        clients.append((proxy_reader, proxy_writer))
+        proxy_writer.write(request())
+        assert (await response(proxy_reader))[1] == SHORT
+        reader, writer = await asyncio.open_connection(HOST, port)
+        clients.append((reader, writer))
+        writer.write(request("/admin/oauth/status", data=b'{"auth":"agy","name":"offline"}'))
+        assert json.loads((await response(reader))[1])["status"] == "disconnected"
+        await asyncio.sleep(3.25)
+        assert not reader.at_eof(), "admin connection closed before the next console poll"
+        writer.write(request("/admin/providers/test", data=b'{"name":"offline"}'))
+        result = json.loads((await response(reader))[1])
+        assert result["ok"] and result["models"] == ["offline-model"], result
+        try:
+            assert await asyncio.wait_for(proxy_reader.read(1), timeout=2) == b""
+        except ConnectionResetError:
+            pass
+        print("PASS admin socket survives a polling interval while an idle proxy socket expires")
     finally:
         for _, writer in clients:
             writer.close()
@@ -222,7 +246,7 @@ async def suite():
                 dict(name=name, api_key=f"upstream-{name}", session_header="X-Session-Id",
                      base_url=f"http://{HOST}:{upstream}", proxy_no_proxy=HOST)
                 for name in ("a", "b")
-            ],
+            ] + [dict(name="offline", base_url="demo://offline", models=["offline-model"])],
             client_keys=[dict(key=k, label=k) for k in ("one", "two")],
             model_aliases={
                 "fast": {"provider": "a", "model": "pro"},
@@ -232,7 +256,8 @@ async def suite():
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as td:
             path = Path(td) / "test.json"
             path.write_text(json.dumps(cfg))
-            proc = subprocess.Popen([str(EXE), "--config", str(path), "--threads", "2"], cwd=td)
+            proc = subprocess.Popen([str(EXE), "--config", str(path), "--threads", "2"], cwd=td,
+                                    env=dict(os.environ, PULSE_ADMIN_TOKEN="admin-test"))
             try:
                 for _ in range(150):
                     if proc.poll() is not None:

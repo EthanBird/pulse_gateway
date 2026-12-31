@@ -1,7 +1,7 @@
 """OAuth integration against a local identity fixture, never a real account.
 
 Build the gateway with PULSE_TEST_IDENTITY enabled and pass --exe PATH.
-Uses loopback ports 1455 and 51121 for the registered callback addresses.
+Uses loopback ports 1455 and 51121, plus a dynamic Agy fallback port.
 """
 
 import argparse
@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -32,11 +33,39 @@ CALLBACKS = {"openai": "http://localhost:1455/auth/callback",
 CODEX = "chatgpt.com/backend-api/codex"
 AGY = "daily-cloudcode-pa.googleapis.com"
 MODELS = {"openai": "fixture-codex", "agy": "gemini-3"}
+CODEX_VERSION = "0.180.0"
+VISIBLE = [MODELS["openai"], "fixture-legacy", "fixture-model-field"]
+EXTRA = [f"fixture-large-{i:03d}" for i in range(32)]
+CATALOG = VISIBLE + EXTRA
+
+
+def codex_catalog(shape):
+    if shape == "forbidden":
+        return web.json_response(
+            {"error": {"message": "fixture-private-error: Bearer fixture-access-openai"}},
+            headers={"X-Provider-Note": "fixture-private-error"}, status=403)
+    entries = [{"slug": "codex-auto-review"},
+               {"slug": "fixture-hidden", "visibility": "hide"},
+               {"slug": "fixture-internal", "visibility": "none"}]
+    if shape != "internal":
+        entries += [{"slug": VISIBLE[0], "id": "backend-row-id", "visibility": "list",
+                     "supported_in_api": False},
+                    {"id": VISIBLE[1]}, {"model": VISIBLE[2]}, {"slug": VISIBLE[0]}]
+    if shape in ("nested", "data", "array"):
+        entries.extend({"slug": slug, "visibility": "list"} for slug in EXTRA)
+        if shape == "nested":
+            return web.json_response({"data": {"models": entries}})
+        return web.json_response({"data": entries} if shape == "data" else entries)
+    return web.json_response({"models": entries})
+
+
+def check_models(actual, expected):
+    assert len(actual) == len(expected) and set(actual) == set(expected), actual
 
 
 def confidential(text):
     for marker in (SECRET, "fixture-access-", "fixture-refresh-", "fixture-code-",
-                   "fixture-local-client", "fixture-admin-only"):
+                   "fixture-local-client", "fixture-admin-only", "fixture-private-error"):
         assert marker not in text, "sensitive value escaped the gateway"
 
 
@@ -50,6 +79,7 @@ class Identity:
         self.calls = Counter()
         self.authorizations = {}
         self.error = None
+        self.catalog = "initial"
         self.project_available = False
         self.partial = False
 
@@ -82,7 +112,7 @@ class Identity:
             assert data["client_secret"] == SECRET
         if grant == "authorization_code":
             assert data["code"] == "fixture-code-" + auth
-            assert data["redirect_uri"] == CALLBACKS[auth]
+            assert data["redirect_uri"] == query["redirect_uri"]
             verifier = data["code_verifier"].encode("ascii")
             assert 43 <= len(verifier) <= 128
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier).digest()).rstrip(b"=")
@@ -105,10 +135,12 @@ class Identity:
         assert req.headers["ChatGPT-Account-Id"] == "mock-account"
         bearer = req.headers["Authorization"]
         if req.path == f"/{CODEX}/models":
-            assert req.method == "GET" and req.query["client_version"] == "0.116.0"
+            assert req.method == "GET" and req.query.getall("client_version") == [CODEX_VERSION]
+            assert req.headers["version"] == CODEX_VERSION
+            assert req.headers["Accept"] == "application/json" and "OpenAI-Beta" not in req.headers
             assert bearer in ("Bearer fixture-access-openai", "Bearer fixture-access-short")
             self.calls["openai", "models"] += 1
-            return web.json_response({"models": [{"slug": MODELS["openai"]}]})
+            return codex_catalog(self.catalog)
         assert req.method == "POST" and req.path == f"/{CODEX}/responses"
         assert bearer == "Bearer fixture-access-openai", "expired token reused"
         body = await req.json()
@@ -151,7 +183,7 @@ class Identity:
         return web.json_response(response)
 
 
-async def exercise(http, base, config, identity):
+async def exercise(http, base, config, identity, busy):
     async def request(path, headers, payload=None, expected=(200,)):
         url = path if path.startswith("http://") else base + path
         method = "GET" if payload is None else "POST"
@@ -160,6 +192,7 @@ async def exercise(http, base, config, identity):
             if identity.error:
                 raise identity.error
             confidential(raw)
+            confidential(str(res.headers))
             assert res.status in expected, (urlsplit(url).path, res.status, raw[:250])
             return raw
 
@@ -175,7 +208,13 @@ async def exercise(http, base, config, identity):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         assert query["response_type"] == "code" and query["code_challenge_method"] == "S256"
         assert query["state"] and query["code_challenge"] and "code_verifier" not in query
-        assert query["redirect_uri"] == r["callback"] == CALLBACKS[auth]
+        assert query["redirect_uri"] == r["callback"]
+        if busy and auth == "agy":
+            port = urlsplit(r["callback"]).port
+            assert port and port != 51121
+            assert r["callback"] == f"http://{HOST}:{port}/oauth-callback"
+        else:
+            assert r["callback"] == CALLBACKS[auth]
         assert r["flow"] and r["flow"] != query["state"] and r["expires_in"] > 0
         assert query["client_id"] == (APP if auth == "agy" else CODEX_APP)
         identity.authorizations[auth] = query
@@ -185,7 +224,23 @@ async def exercise(http, base, config, identity):
 
     codex = {"name": "codex-fixture", "auth": "openai"}
     agy = {"name": "google-fixture", "auth": "agy"}
+    client = {"auth": "agy", "client_id": APP, "client_secret": SECRET}
     rejected = (400,)
+    if busy:
+        await admin("oauth/client", client)
+        identity.project_available = True
+        callback = await start(agy)
+        # A manual submission must use the port that was actually registered.
+        wrong = CALLBACKS["agy"] + "?" + urlsplit(callback["url"]).query
+        await request("/admin/oauth/complete", ADMIN, {**callback, "url": wrong}, rejected)
+        assert not identity.calls
+        await request(callback["url"], {})
+        assert (await admin("oauth/status", agy))["status"] == "connected"
+        assert identity.calls["agy", "authorization_code"] == 1
+        await admin("oauth/logout", agy)
+        print("PASS busy Agy port falls back to a matching loopback callback and token redirect")
+        return
+
     await request("/admin/oauth/start", CLIENT, codex, (401,))
     await request("/admin/oauth/start", {**ADMIN, "Origin": "https://example.invalid"},
                   codex, (401,))
@@ -206,7 +261,7 @@ async def exercise(http, base, config, identity):
     assert not identity.calls, "cancelled login still redeemed a code"
     print("PASS administrator checks, invalid state and cancellation")
 
-    await admin("oauth/client", {"auth": "agy", "client_id": APP, "client_secret": SECRET})
+    await admin("oauth/client", client)
     assert (await admin("oauth/status", agy))["configured"] is True
     # A successful Google token exchange alone does not grant access to Agy.
     denied = await start(agy)
@@ -230,16 +285,28 @@ async def exercise(http, base, config, identity):
         else:
             await admin("oauth/complete", callback)
         assert (await admin("oauth/status", {"flow": callback["flow"]}))["status"] == "connected"
-        assert (await admin("oauth/status", who))["status"] == "connected"
+        profile = await admin("oauth/status", who)
+        assert profile["status"] == "connected"
+        if auth == "openai":
+            check_models(profile["models"], VISIBLE)
+            identity.catalog = "nested"
         await request("/admin/oauth/complete", ADMIN, callback, rejected)
         assert identity.calls[auth, "authorization_code"] == 1, "callback replay"
         provider = {**who, "action": "provider", "template": template,
                     "protocol": protocol, "base_url": "https://" + origin, "models": []}
         await request("/admin/edit", ADMIN, {**provider, "base_url": base}, (409,))
         await admin("edit", provider)
+        before = identity.calls["openai", "models"]
         probes = await asyncio.gather(*(admin("providers/test", {"name": name}) for _ in range(3)))
+        if auth == "openai":
+            # Blood retries the C ABI read with a larger buffer. This must not
+            # issue another upstream HTTP request for the same admin probe.
+            assert len(json.dumps(CATALOG).encode()) > 256
+            assert identity.calls["openai", "models"] == before + len(probes)
         for probe in probes:
             assert probe["ok"] and MODELS[auth] in probe["models"] and probe["ms"] >= 0, probe
+            if auth == "openai":
+                check_models(probe["models"], CATALOG)
         directory = json.loads(await request("/p/" + name + "/v1/models", CLIENT))
         assert MODELS[auth] in {item["id"] for item in directory["data"]}
         state = await admin("state")
@@ -249,6 +316,24 @@ async def exercise(http, base, config, identity):
     assert identity.calls["openai", "models"] and identity.calls["agy", "fetchAvailableModels"]
     assert identity.calls["agy", "loadCodeAssist"]
     print("PASS automatic and manual callbacks, replay protection, model discovery and provider saves")
+
+    target = {"name": codex["name"]}
+    for shape in ("data", "array"):
+        identity.catalog = shape
+        check_models((await admin("providers/test", target))["models"], CATALOG)
+    for shape, code in (("forbidden", "forbidden"), ("internal", "no_visible_models")):
+        identity.catalog = shape
+        before = identity.calls["openai", "models"]
+        raw = await request("/admin/providers/test", ADMIN, target, (502,))
+        error = json.loads(raw)["error"]
+        assert error["code"] == code and error["message"], error
+        profile = await admin("oauth/status", codex)
+        assert profile["status"] == "connected"
+        check_models(profile["models"], CATALOG)
+        directory = json.loads(await request("/p/codex-fixture/v1/models", CLIENT))
+        check_models([m["id"] for m in directory["data"]], CATALOG)
+        assert identity.calls["openai", "models"] == before + 1
+    print("PASS versioned Codex catalogs, visibility, redacted errors and cache retention")
 
     first = "/p/codex-fixture/v1/responses"
     payload = {"input": "hello fixture", "model": MODELS["openai"], "stream": True}
@@ -302,7 +387,7 @@ async def exercise(http, base, config, identity):
     print("PASS private credentials, redaction and logout")
 
 
-async def suite(exe):
+async def suite(exe, busy=False, scenario=exercise):
     if b"PULSE_TEST_PORT" not in exe.read_bytes():
         raise SystemExit("Use a test executable built with PULSE_TEST_IDENTITY")
     identity = Identity()
@@ -346,7 +431,7 @@ async def suite(exe):
                             await asyncio.sleep(.05)
                         else:
                             raise RuntimeError("fixture gateway did not become ready")
-                        await exercise(http, base, config, identity)
+                        await scenario(http, base, config, identity, busy)
                 finally:
                     proc.terminate()
                     try:
@@ -359,7 +444,21 @@ async def suite(exe):
         await runner.cleanup()
 
 
+async def main(exe):
+    # Isolate the fallback listener from the default callback lifecycle.
+    with socket.socket() as occupied:
+        if os.name == "nt":
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Ignore TIME_WAIT after a recent test, but own the live listener.
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        occupied.bind((HOST, 51121))
+        occupied.listen()
+        await suite(exe, busy=True)
+    await suite(exe)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=ROOT / "build/providers/fixture")
-    asyncio.run(suite(parser.parse_args().exe.resolve()))
+    asyncio.run(main(parser.parse_args().exe.resolve()))

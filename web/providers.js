@@ -21,14 +21,17 @@ const providerUI = (() => {
       : catalog.find((t) => t.id === p.template && !oauth(t)) || custom
   const text = (x) => String(x || '').toLowerCase()
   const unique = (a) => [...new Set(a.filter((x) => typeof x === 'string' && x))]
-  const icon = (t, name) => {
+  const usableModels = (auth, models) =>
+    Array.isArray(models) ? unique(models).filter((m) => auth !== 'openai' || m !== 'codex-auto-review') : []
+  const icon = (t, provider) => {
     const id = t.id
     if (id === 'agy')
       return `<svg class="provider-icon" viewBox="0 0 32 32" aria-hidden="true">
       <path d="M4 24Q8 24 12 13L14 8Q16 4 18 8L20 13" stroke="#64b7ff" fill="none" stroke-width="5" stroke-linecap="round"/>
       <path d="M19 11Q24 24 28 24" stroke="#bd9bff" fill="none" stroke-width="5" stroke-linecap="round"/>
       <circle cx="16" cy="22" r="3" fill="#68e8cc"/></svg>`
-    if (id === 'custom') return name ? logo(name) : I('sliders-horizontal', 'provider-icon')
+    if (id === 'custom')
+      return provider ? logo(provider.name, provider) : I('sliders-horizontal', 'provider-icon')
     const key = id.match(/^(openai|anthropic|claude|opencode|gemini|deepseek)/)?.[1]
     if (key) return logo(key)
     return `<span class="up-monogram" aria-hidden="true">${esc(t.label.slice(0, 1).toUpperCase())}</span>`
@@ -41,11 +44,11 @@ const providerUI = (() => {
   }
   function providerCard(p, i) {
     const t = saved(p),
-      models = p.models || [],
+      models = usableModels(p.auth, p.models),
       isDefault = p.name === cfg.default_provider
     const route = p.base_url.startsWith('demo://') ? 'Demo' : protocolTypes[p.protocol] || 'OpenAI 兼容'
     return `<section class="card up-card" data-provider="${i}">
-      <div class="row"><span class="up-icon">${icon(t, p.name)}</span>
+      <div class="row"><span class="up-icon">${icon(t, p)}</span>
       <div class="up-id"><div class="row"><h2>${esc(p.name)}</h2>${isDefault ? '<span class="badge">默认</span>' : ''}</div>
       <small>${esc(route)} · <span class="${oauth(p) ? (linked(p) ? 'positive' : 'up-attention') : ''}">${esc(credentials(p))}</span></small></div>
       <span class="badge end ${p.disabled ? '' : 'live'}">${p.disabled ? '已停用' : '已启用'}</span></div>
@@ -54,7 +57,8 @@ const providerUI = (() => {
         models
           .slice(0, 4)
           .map((x) => `<span class="badge">${esc(x)}</span>`)
-          .join('') || '<small>从上游获取模型目录</small>'
+          .join('') ||
+        (oauth(p) ? '<small>获取模型或手动填写模型 ID</small>' : '<small>从上游获取模型目录</small>')
       }
       ${models.length > 4 ? `<button class="badge" data-act="edit:${i}">+${models.length - 4}</button>` : ''}</div>
       <div class="actions">
@@ -155,6 +159,7 @@ const providerUI = (() => {
       <div class="row"><strong>${agy ? 'Google One · Antigravity' : 'ChatGPT · Codex'}</strong>
         <span id="up-oauth-state" role="status" class="end badge">正在检查</span></div>
       <p class="up-hint">${agy ? '需要 Antigravity 项目访问权限。授权会请求 Google Cloud 的 cloud-platform 范围，用于查询项目和模型并执行推理。使用 Gemini API 密钥请另选 Gemini API 模板。' : '请在 OpenAI 页面完成登录。使用开发者密钥请选择 OpenAI API 模板。'}</p>
+      <div class="row" id="up-login-actions"></div>
       ${
         agy
           ? `<details id="up-client" hidden><summary>设置 Google OAuth 客户端</summary>
@@ -166,7 +171,6 @@ const providerUI = (() => {
         ${button('client', '保存客户端', 'save')}</details>`
           : ''
       }
-      <div class="row" id="up-login-actions"></div>
       <div id="up-progress" hidden>
         <p class="up-hint" id="up-login-hint" role="status"></p>
         <details><summary>远程网关或未自动返回</summary>
@@ -191,7 +195,7 @@ const providerUI = (() => {
     const available = legacy ? { '': '沿用原配置', ...authTypes } : authTypes
     const auth = legacy ? '' : Object.hasOwn(authTypes, current.auth) ? current.auth : 'bearer'
     return `<div class="up-body">
-      <div class="row up-selected">${icon(t, p?.name)}<b>${esc(t.label)}</b>
+      <div class="row up-selected">${icon(t, p)}<b>${esc(t.label)}</b>
         ${t.docs?.startsWith('https://') ? `<a class="end" href="${esc(t.docs)}" target="_blank" rel="noreferrer">接入参考${I('external-link', 'tiny')}</a>` : ''}
       </div>
       ${
@@ -215,8 +219,8 @@ const providerUI = (() => {
         <div class="row"><label for="up-model-list">模型列表</label><span class="end"></span>
           ${p && !p.base_url.startsWith('demo://') ? button('test', '获取模型', 'refresh-cw', 'up-link') : ''}
           ${button('all', '全选', '', 'up-link') + button('reset', '清空', '', 'up-link')}</div>
-        <input id="up-model-list" name="models" value="${esc((isOAuth && !p ? [] : current.models || []).join(', '))}" placeholder="模型 ID，用逗号分隔" autocomplete="off" spellcheck="false">
-        <small id="up-model-info" role="status">点选推荐模型或直接编辑，实际可用范围取决于上游。</small>
+        <input id="up-model-list" name="models" value="${esc((isOAuth && !p ? [] : usableModels(t.auth, current.models)).join(', '))}" placeholder="模型 ID，用逗号分隔" autocomplete="off" spellcheck="false">
+        <small id="up-model-info" role="status">${isOAuth ? '登录后可查看账号模型，也可手动填写模型 ID。' : '点选推荐模型或直接编辑，实际可用范围取决于上游。'}</small>
         <input id="up-model-filter" type="search" aria-label="筛选模型" placeholder="筛选模型 ID" hidden>
         <div id="up-model-options"></div>
       </div>
@@ -357,7 +361,11 @@ const providerUI = (() => {
       flow,
       checkTimer,
       version = 0
-    let choices = unique([...(t.models || []), ...(t.hints || []), ...(p?.models || [])])
+    const internalOnly = t.auth === 'openai' && p?.models?.length === 1 && p.models[0] === 'codex-auto-review'
+    let choices = isOAuth ? [] : unique([...(t.models || []), ...(t.hints || []), ...(p?.models || [])])
+    let editedModels = false,
+      cachedModels = [],
+      requestId = 0
     const identity = () => ({ name: name.value, auth: t.auth })
     function validateName() {
       name.setCustomValidity(
@@ -403,33 +411,70 @@ const providerUI = (() => {
         )
         .join('')
       control('all').hidden = !choices.length
-      if (!choices.length) $('#up-model-info').textContent = '用逗号分隔多个模型。留空时尝试从上游获取。'
+      if (!choices.length && !isOAuth)
+        $('#up-model-info').textContent = '用逗号分隔多个模型。留空时尝试从上游获取。'
     }
-    function applyModels(list, fill = false) {
-      if (!Array.isArray(list)) return
-      const available = unique(list)
-      if (!available.length) return
-      choices = available
+    function showModels(list, source, note = '') {
+      choices = usableModels(t.auth, list)
       modelFilter.value = ''
-      if (fill && !f.models.value.trim()) f.models.value = available.join(', ')
+      const fresh = source !== 'cache'
+      let message = note || ''
+      if (choices.length) {
+        if (isOAuth) cachedModels = choices
+        const title = source === 'cache' ? '账号缓存' : source === 'login' ? '授权返回' : '上游实时返回'
+        message += title + ' · ' + choices.length + ' 个模型。'
+        if (!editedModels && !f.models.value.trim() && (!p || fresh)) {
+          f.models.value = choices.join(', ')
+          message += '已填入草稿，请点击「保存并应用」使其生效。'
+        } else if (internalOnly && !f.models.value.trim())
+          message += '旧目录仅含内部条目。请刷新模型或手动填写。'
+      } else {
+        message += '暂无可用模型目录，请手动填写模型 ID。'
+      }
       drawModels()
-      $('#up-model-info').textContent = '已获取 ' + available.length + ' 个模型，可点选或输入其他 ID。'
+      $('#up-model-info').dataset.directory = choices.length ? source : 'empty'
+      $('#up-model-info').textContent = message
     }
     async function test() {
-      const el = control('test')
+      const el = control('test'),
+        id = ++requestId
       el.disabled = true
+      $('#up-model-info').dataset.directory = ''
       $('#up-model-info').textContent = '正在使用已保存的配置连接上游…'
       try {
         const r = await api('providers/test', { name: p.name })
-        if (!active) return
-        if (!r.ok) throw Error(r.message || '暂时无法获取上游模型')
-        applyModels(r.models, true)
-        $('#up-model-info').textContent =
-          `已保存的上游返回 ${r.models.length} 个模型 · ${Math.round(r.ms)} ms`
+        if (!active || requestId !== id) return
+        if (!r.ok) throw Error(r.message || '暂时无法获取上游模型。')
+        const elapsed = Number.isFinite(r.ms) ? Math.round(r.ms) + ' ms · ' : ''
+        showModels(r.models, 'live', r.message || elapsed)
       } catch (e) {
-        if (active) $('#up-model-info').textContent = '获取失败，请检查已保存的地址和凭据。' + e.message
+        if (!active || requestId !== id) return
+        const reason = '刷新未完成。' + e.message + ' '
+        if (!isOAuth) {
+          $('#up-model-info').dataset.directory = 'empty'
+          $('#up-model-info').textContent = reason
+          return
+        }
+        // The login service can have a valid cached catalog even when a
+        // proxy disconnects while waiting for a live discovery request.
+        let cache = cachedModels
+        try {
+          const profile = await api('oauth/status', identity())
+          if (!active || requestId !== id) return
+          if (profile.status === 'connected') cache = profile.models
+          else {
+            cachedModels = []
+            oauthView(profile.status, profile.message)
+            showModels([], 'cache', reason)
+            return
+          }
+        } catch {
+          // A connection failure can affect both calls. Keep the last catalog
+          // from this editor session, but never call it a live result.
+        }
+        if (active && requestId === id) showModels(cache, 'cache', reason)
       } finally {
-        el.disabled = false
+        if (active && requestId === id) el.disabled = false
       }
     }
 
@@ -452,34 +497,58 @@ const providerUI = (() => {
           checking: '正在检查',
           cancelled: '已取消',
           failed: '登录失败',
+          unavailable: '状态待确认',
+          notStarted: '登录未启动',
           disconnected: '未连接',
         }[status] || '未连接'
+      if (control('test')) {
+        ++requestId
+        control('test').disabled = !connected
+      }
+      if (!connected && isOAuth && !choices.length)
+        $('#up-model-info').textContent = '登录后可查看账号模型，也可手动填写模型 ID。'
       name.readOnly = !!p || pending || loading || connected
       save.disabled = pending || loading || (!connected && !p)
       $('#up-progress').hidden = !pending
-      $('#up-oauth-error').textContent = message
       const setup = $('#up-client')
-      if (setup) {
-        setup.hidden = managed || configured === undefined || connected || pending || loading
-        if (!setup.hidden && !configured) setup.open = true
-        if (managed && !configured && !message)
-          $('#up-oauth-error').textContent = '请检查网关环境变量，客户端 ID 和密钥必须成对配置。'
+      const checking = status === 'checking' || status === 'unavailable'
+      if (setup)
+        setup.hidden = managed || configured === undefined || connected || pending || loading || checking
+      let actions = ''
+      if (connected) {
+        actions =
+          button('unlink', '退出登录', 'log-out') +
+          (p
+            ? '<small>授权已生效，退出登录可清除。</small>'
+            : '<small>授权已保存，仍需保存上游配置。退出登录可清除授权。</small>')
+      } else if (pending || loading) {
+        actions =
+          (pending ? button('reopen', '重新打开', 'external-link') : '') + button('cancel', '取消登录')
+      } else if (status !== 'checking') {
+        if (status === 'unavailable' || (setup && configured === undefined)) {
+          actions = button('checkStatus', '重新检查', 'refresh-cw', 'btn primary')
+        } else if (setup && !configured) {
+          if (managed) {
+            badge.textContent = '环境变量未配齐'
+            message =
+              '请在网关环境中补齐 PULSE_AGY_CLIENT_ID 和 PULSE_AGY_CLIENT_SECRET，重启 Pulse 后重新检查。也可同时移除两项并重启，再从此处配置。'
+            actions = button('checkStatus', '重新检查', 'refresh-cw', 'btn primary')
+          } else {
+            badge.textContent = '请先配置客户端'
+            actions = button('setup', '配置 Google 登录', 'settings', 'btn primary')
+          }
+        } else {
+          const loginText = t.auth === 'agy' ? '使用 Google 账号登录' : '使用 ChatGPT 登录'
+          actions = button(
+            'login',
+            ['failed', 'cancelled', 'expired'].includes(status) ? '重新登录' : loginText,
+            'external-link',
+            'btn primary',
+          )
+        }
       }
-      const loginText = t.auth === 'agy' ? '使用 Google 账号登录' : '使用 ChatGPT 登录'
-      $('#up-login-actions').innerHTML = connected
-        ? button('unlink', '退出登录', 'log-out') +
-          (p ? '<small>授权已生效，退出登录可清除。</small>' : '<small>授权已保存，仍需保存上游配置。退出登录可清除授权。</small>')
-        : pending || loading
-          ? (pending ? button('reopen', '重新打开', 'external-link') : '') + button('cancel', '取消登录')
-          : status === 'checking'
-            ? ''
-            : button(
-                'login',
-                ['failed', 'cancelled', 'expired'].includes(status) ? '重新登录' : loginText,
-                'external-link',
-                'btn primary',
-              )
-      if (control('login') && setup && !configured) control('login').disabled = true
+      $('#up-login-actions').innerHTML = actions
+      $('#up-oauth-error').textContent = message
     }
     async function profile() {
       const id = ++version
@@ -493,10 +562,10 @@ const providerUI = (() => {
         if (!active || version !== id) return
         configured = r.configured
         managed = !!r.client_managed
-        oauthView(r.status)
-        if (r.status === 'connected') applyModels(r.models, !p)
+        oauthView(r.status, r.status === 'connected' ? '' : r.message)
+        if (r.status === 'connected') showModels(r.models, 'cache', r.message)
       } catch (e) {
-        if (active && version === id) oauthView('failed', e.message)
+        if (active && version === id) oauthView('unavailable', '暂时无法检查账号状态。' + e.message)
       }
     }
     function stop(attempt, cancel) {
@@ -511,12 +580,18 @@ const providerUI = (() => {
       if (cancel && attempt.id) api('oauth/cancel', { flow: attempt.id }).catch(() => {})
     }
     function popup() {
-      const win = window.open('about:blank', '_blank', 'popup,width=540,height=740')
-      if (win) {
-        win.opener = null
-        win.sessionStorage.removeItem('admin')
+      let win
+      try {
+        win = window.open('about:blank', '_blank', 'popup,width=540,height=740')
+        if (win) {
+          win.opener = null
+          win.sessionStorage.removeItem('admin')
+        }
+        return win
+      } catch {
+        win?.close()
+        return null
       }
-      return win
     }
     function navigatePopup(a) {
       let opened = false
@@ -536,7 +611,7 @@ const providerUI = (() => {
       if (r.status === 'connected') {
         stop(a, false)
         oauthView('connected')
-        applyModels(r.models, true)
+        showModels(r.models, 'login', r.message)
         if (p) refresh(true).catch((e) => error(e.message))
         f.callback_url.value = ''
         return true
@@ -596,6 +671,7 @@ const providerUI = (() => {
           !a.id ||
           url.protocol !== 'https:' ||
           url.hostname !== authHost ||
+          callback.protocol !== 'http:' ||
           !['localhost', '127.0.0.1'].includes(callback.hostname) ||
           !callback.port
         )
@@ -611,7 +687,7 @@ const providerUI = (() => {
       } catch (e) {
         if (!active || flow !== a) return
         stop(a, true)
-        oauthView('failed', e.message)
+        oauthView('notStarted', e.message)
       }
     }
     async function complete() {
@@ -648,7 +724,13 @@ const providerUI = (() => {
     async function unlink() {
       if (!confirm('退出此账号并清除网关保存的授权？使用此账号的请求将中断。')) return
       await api('oauth/logout', identity())
-      if (active) oauthView('disconnected')
+      if (active) {
+        cachedModels = []
+        choices = []
+        drawModels()
+        $('#up-model-info').textContent = '已退出登录。请重新登录后查询模型。'
+        oauthView('disconnected')
+      }
       await refresh(true)
     }
     async function importClient(e) {
@@ -719,6 +801,10 @@ const providerUI = (() => {
         models: unique(csv(f.models.value)),
         http1_only: f.http1_only.checked,
       }
+      if (t.auth === 'openai' && payload.models.includes('codex-auto-review')) {
+        error('codex-auto-review 是内部条目，请改用可调用的模型 ID。')
+        return
+      }
       // Explicit bearer would override a legacy auth_header / auth_prefix.
       if (!payload.auth) delete payload.auth
       if (p && !p.protocol && payload.protocol === 'openai') delete payload.protocol
@@ -772,8 +858,13 @@ const providerUI = (() => {
         drawModels()
       },
       import: () => $('#up-import').click(),
+      setup: () => {
+        $('#up-client').open = true
+        control('import').focus()
+      },
       client: configure,
       login: start,
+      checkStatus: profile,
       unlink,
       complete,
       test,
@@ -806,6 +897,7 @@ const providerUI = (() => {
       const el = e.target.closest('button')
       if (!el || el.disabled) return
       error('')
+      if (el.dataset.model !== undefined || ['all', 'reset'].includes(el.dataset.up)) editedModels = true
       if (el.dataset.model !== undefined) {
         const selected = new Set(csv(f.models.value)),
           model = choices[+el.dataset.model]
@@ -823,7 +915,10 @@ const providerUI = (() => {
         }
       }
     }
-    f.models.oninput = drawModels
+    f.models.oninput = () => {
+      editedModels = true
+      drawModels()
+    }
     modelFilter.oninput = drawModels
     modelFilter.onkeydown = (e) => {
       if (e.key === 'Enter') e.preventDefault()

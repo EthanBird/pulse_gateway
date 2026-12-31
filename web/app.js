@@ -34,16 +34,25 @@ const pages = {
   play: ['square-terminal', '请求调试'],
   settings: ['settings', '网关设置'],
 }
-const logo = (name) => {
-  const key = {
-    openai: 'openai',
-    anthropic: 'claude-color',
-    claude: 'claude-color',
-    'claude code': 'claude-color',
-    opencode: 'opencode',
-    deepseek: 'deepseek-color',
-    gemini: 'gemini-color',
-  }[String(name).toLowerCase()]
+const logo = (name, provider) => {
+  const label = String(name).trim().toLowerCase()
+  // A provider name is user-defined. Prefer its saved template and recognize
+  // older OpenCode configurations that only stored the Zen / Go endpoint.
+  const openCode = (v) => /^opencode(?:[. _-]*(?:go|zen))?(?:[-_.]\d+)?$/i.test(v || '')
+  const isOpenCode =
+    openCode(provider?.template) ||
+    openCode(label) ||
+    /^https:\/\/opencode\.ai\/zen(?:\/go)?(?:\/v1)?\/?$/i.test(provider?.base_url || '')
+  const key = isOpenCode
+    ? 'opencode'
+    : {
+        openai: 'openai',
+        anthropic: 'claude-color',
+        claude: 'claude-color',
+        'claude code': 'claude-color',
+        deepseek: 'deepseek-color',
+        gemini: 'gemini-color',
+      }[label]
   return key
     ? '<img class="provider-icon" alt="" src="/icons/' + key + '.svg">'
     : I(name === 'API Client' ? 'braces' : 'box', 'provider-icon')
@@ -83,19 +92,47 @@ function toast(s) {
   $('#toast').style.display = 'block'
   toastKey = setTimeout(() => ($('#toast').style.display = 'none'), 2800)
 }
+// Only read-only queries can be replayed after a broken connection. In
+// particular, never duplicate a login, credential update or inference call.
+const queries = new Set(['state', 'providers/detect', 'providers/test', 'oauth/status'])
 async function api(path, body) {
-  const r = await fetch('/admin/' + path, {
+  const query = queries.has(path)
+  const options = {
     method: body ? 'POST' : 'GET',
     headers: { 'X-Pulse-UI': '1', 'X-Pulse-Admin': token, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : null,
     cache: 'no-store',
-  })
-  const j = await r.json().catch(() => ({}))
-  if (!r.ok) {
-    if (r.status === 401) login()
-    throw Error(j.error?.message || 'HTTP ' + r.status)
+    redirect: 'error',
   }
-  return j
+  for (let attempt = 0; ; attempt++) {
+    let r, j
+    try {
+      r = await fetch('/admin/' + path, options)
+      j = await r.json()
+    } catch (e) {
+      // A proxy may send an HTML error page instead of the gateway JSON.
+      if (!r || r.ok) {
+        if (query && !attempt) {
+          await new Promise((resolve) => setTimeout(resolve, 180))
+          continue
+        }
+        if (e instanceof SyntaxError)
+          throw new Error('Pulse 返回的内容格式异常，请检查管理台地址和反向代理设置。')
+        throw new Error(
+          query
+            ? '与 Pulse 的连接中断，重试后仍未收到完整响应。请确认网关和网络连接。'
+            : '与 Pulse 的连接中断，操作结果尚未确认。请刷新状态后再试。',
+        )
+      }
+    }
+    if (!r.ok) {
+      if (r.status === 401) login()
+      const message = j?.error?.message || 'Pulse 管理接口返回 HTTP ' + r.status
+      throw Object.assign(new Error(message), { status: r.status, code: j?.error?.code })
+    }
+    if (!j || typeof j !== 'object') throw new Error('Pulse 返回了无效的管理数据，请刷新后重试。')
+    return j
+  }
 }
 modal.addEventListener('close', () => {
   if (!modal.open) providerUI.dispose()
@@ -168,7 +205,7 @@ function shell() {
     I('radio') +
     '网关实例<span class="dot end"></span></div><div class="mono">localhost:' +
     (cfg.port || 8126) +
-    '</div></div><div class="version"><strong>Pulse v0.2.0</strong><span class="end">Blood</span>' +
+    '</div></div><div class="version"><strong>Pulse v0.2.1</strong><span class="end">Blood</span>' +
     I('zap', 'tiny') +
     '</div></div>'
   $('#bar').innerHTML =
@@ -347,7 +384,7 @@ function topology() {
       '%;--wire:' +
       color +
       '">' +
-      logo(name) +
+      logo(name, right ? p : null) +
       '<span>' +
       esc(name) +
       '</span>' +
@@ -612,7 +649,10 @@ function logTable(home = false) {
               '</td><td>' +
               esc(x.model || '透传') +
               '</td><td>' +
-              logo(x.provider) +
+              logo(
+                x.provider,
+                cfg.providers.find((p) => p.name === x.provider),
+              ) +
               esc(x.provider) +
               '</td><td>' +
               esc(x.client) +

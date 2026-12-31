@@ -40,6 +40,7 @@
 #include <wincrypt.h>
 #endif
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <thread>
@@ -142,7 +143,7 @@ struct Socket {
     }
 };
 extern "C" const char *pulse_borrow_body(mg_connection *, int64_t);
-extern "C" void pulse_finish_request(mg_connection *);
+extern "C" void pulse_finish_request(mg_connection *, int);
 struct Request {
     mg_connection *c;
     const mg_request_info *in;
@@ -646,9 +647,11 @@ HOST_API u64 pg_read(u64 mode, SLICE(key), char *dst, size_t cap) {
                     s = public_profile(k)["models"].dump();
                 else if (is_admin()) {
                     auto pos = k.find(':');
-                    Json models;
-                    if (pos != S::npos && credentials(k.substr(0,pos),k.substr(pos+1),nullptr,&models))
-                        s = models.dump();
+                    Json probe;
+                    if (pos != S::npos) {
+                        credentials(k.substr(0,pos),k.substr(pos+1),req,&probe);
+                        s = probe.dump();
+                    }
                 }
                 if (s.size() > cap)
                     req->msg = s;

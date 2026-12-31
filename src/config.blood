@@ -72,6 +72,19 @@ fn normalize(raw: str) -> str needs { IO } {
         if (mode == "none" || mode == "agy" || mode == "openai") && !field(p,"api_key").is_empty() {
             return problem("Unexpected API key")
         }
+        if mode == "openai" {
+            // Older catalogs sometimes contained nothing but the review worker.
+            // Drop only that internal ID in memory. A refresh fills the empty
+            // list without mutating the user's saved configuration on load.
+            let models = get(p,"models")
+            if models.is_array() && listed(p,"models","codex-auto-review",false) {
+                let visible: Vec<str> = []
+                for id in strings(models) {
+                    if id != "codex-auto-review" { visible.push(id.clone()) }
+                }
+                p = put(p,"models",parse(std.json.encode(visible)))
+            }
+        }
         if mode == "x-api-key" || mode == "api-key" {
             p = set_str(set_str(p,"auth_header",mode),"auth_prefix","")
         } else if mode == "bearer" {

@@ -47,6 +47,6 @@ ssh -N -L 127.0.0.1:18126:127.0.0.1:8126 user@server
 ssh -N -L 127.0.0.1:18126:127.0.0.1:8126 -L 127.0.0.1:1455:127.0.0.1:1455 -L 127.0.0.1:51121:127.0.0.1:51121 user@server
 ```
 
-选择 OpenAI Codex 或 Agy 后，在登录页授权。Pulse 仅在登录期间监听服务器的回环地址。不需要开放公网回调端口。无法转发时，管理台在等待授权期间支持手动提交完整回调网址。该网址含一次性授权码，请勿转发。
+选择 OpenAI Codex 或 Agy 后，在登录页授权。Pulse 仅在登录期间监听服务器的回环地址。不需要开放公网回调端口。如果 Agy 的 51121 端口已被占用，Pulse 会另选空闲端口，按管理台本次给出的端口补充 SSH 转发。无法转发时，管理台在等待授权期间支持手动提交完整回调网址。该网址含一次性授权码，请勿转发。
 
 Agy 首次使用需配置具备 Antigravity 权限的 Google 桌面 OAuth 应用。可导入应用 JSON，或在 `/etc/pulse-gateway/upstream.env` 设置 `PULSE_AGY_CLIENT_ID` 和 `PULSE_AGY_CLIENT_SECRET` 并重启服务。订阅、地区及项目权限由 Google 决定。请保护 `/var/lib/pulse-gateway/config.json.pulse-secrets/` 下的私密凭据。详细接入方式见 [上游说明](https://github.com/EthanBird/pulse_gateway/blob/main/docs/provider-catalog.md)。

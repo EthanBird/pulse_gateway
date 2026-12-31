@@ -152,7 +152,14 @@ fn test_provider(cfg: std.json.Value, data: [u8]) needs { IO } {
     let start = std.num.parse_u64(read(4,"ms")) ?? 0
     let ids: Vec<str> = []
     if auth == "agy" || auth == "openai" {
-        ids = strings(parse(read(12,"$auth:$name")))
+        // Use the same HTTP version and proxy selection as inference.
+        prepare(p,"",true)
+        let probe = parse(read(12,"$auth:$name"))
+        if !get(probe,"error").is_null() {
+            json(num(probe,"status",502),probe.encode())
+            return
+        }
+        ids = strings(get(probe,"models"))
     } else if field_view(p,"base_url").starts_with("demo://") {
         ids = strings(get(p,"models"))
     } else {

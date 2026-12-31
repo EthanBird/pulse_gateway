@@ -17,8 +17,8 @@ def prepare(src: Path):
 
     patch("struct socket {", """struct socket {
     uint64_t pulse_until;
-    int pulse_reused;""")
-    patch("so.in_use = 0;", "so.in_use = 0; so.pulse_until = 0; so.pulse_reused = 0;")
+    int pulse_reused, pulse_console;""")
+    patch("so.in_use = 0;", "so.in_use = 0; so.pulse_until = 0; so.pulse_reused = 0; so.pulse_console = 0;")
     patch("struct socket *squeue;", "volatile long pulse_waiting; struct socket *squeue;")
     # Read ahead into a larger per-worker buffer without raising the 16 KiB
     # header limit. The original Content-Length and chunk parsers still apply.

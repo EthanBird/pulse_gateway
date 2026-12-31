@@ -1,7 +1,9 @@
 // The UI polls an opaque flow ID, never the OAuth state or token. Both the
 // loopback server and remote manual completion share a single-use exchange.
 struct Flow {
-    S auth, name, state, verifier, client_id, status = "pending", message;
+    S auth, name, state, verifier, client_id, redirect;
+    IdentityNetwork network;
+    S status = "pending", message;
     T::time_point expiry = T::now() + 600s;
     bool claimed = false;
     Json models = Json::array();
@@ -48,7 +50,7 @@ static S parameter(string_view query, const char *name) {
     S v(buf, n);
     return safe(v) ? v : S{};
 }
-static Json complete_login(const S &flow, const S &url) {
+static Json complete_login(const S &flow, const S &url, const S &listener = {}) {
     auto pos = url.find('?');
     if (pos == S::npos || url.size() > 16384 || !safe(url) || url.find('#') != S::npos)
         return nullptr;
@@ -62,7 +64,8 @@ static Json complete_login(const S &flow, const S &url) {
         lock_guard guard(flows_lock);
         for (auto &[key, f] : flows) {
             if ((!flow.empty() && !eq(flow, key)) || f.status != "pending" || f.claimed ||
-                T::now() >= f.expiry || !eq(state, f.state) || url.substr(0, pos) != callback_url(f.auth))
+                T::now() >= f.expiry || !eq(state, f.state) || url.substr(0, pos) != f.redirect ||
+                (!listener.empty() && listener != f.auth))
                 continue;
             f.claimed = true;
             id = key;
@@ -73,22 +76,32 @@ static Json complete_login(const S &flow, const S &url) {
     if (id.empty())
         return nullptr;
     Json record, models;
-    S error;
+    S error, note;
     try {
         auto app = application(attempt.auth);
         if (code.empty() || !parameter(query, "error").empty())
             error = "未取得授权，请重新登录。";
         else if (member(app, "client_id") != attempt.client_id ||
-                 !exchange_token(attempt.auth, app, code, attempt.verifier, record))
+                 !exchange_token(attempt.auth, app, code, attempt.verifier, record, attempt.redirect,
+                                 attempt.network))
             error = "令牌交换失败，请检查应用凭据、回调地址和网络。";
         else {
-            auto upstream = discover(attempt.auth, record);
-            models = model_ids(upstream.value);
-            if (models.empty())
-                error = attempt.auth == "agy"
-                            ? "未取得 Antigravity 项目或模型，请检查客户端权限和 Google One 账户权益。"
-                            : "未取得 Codex 模型，请检查账号权限和网络。";
-            else
+            auto upstream = discover(attempt.auth, record, attempt.network);
+            models = model_ids(upstream.value, attempt.auth);
+            if (attempt.auth == "agy" && (member(record, "project").empty() || models.empty())) {
+                if (upstream.transport != CURLE_OK || upstream.status < 200 || upstream.status >= 300)
+                    error = member(discovery_error(upstream)["error"], "message");
+                else
+                    error = "未取得 Antigravity 项目或模型，请检查客户端权限和 Google One 账户权益。";
+            } else if (models.empty()) {
+                // Codex login and model listing are separate capabilities. A
+                // transient error listing models should not lose a valid grant.
+                if (upstream.status == 401 || upstream.status == 403)
+                    error = member(discovery_error(upstream)["error"], "message");
+                else
+                    note = "已完成授权。" + member(discovery_error(upstream)["error"], "message");
+            }
+            if (error.empty())
                 record["models"] = models;
         }
     } catch (const exception &) {
@@ -103,7 +116,7 @@ static Json complete_login(const S &flow, const S &url) {
         error = "无法安全保存凭据，请检查服务账号的目录权限。";
     if (error.empty()) {
         f.models = move(models);
-        f.finish("connected");
+        f.finish("connected", note);
     } else
         f.finish("failed", error);
     return f.view();
@@ -115,8 +128,10 @@ static int login_callback(mg_connection *conn) {
     S origin = "http://" + r.header("Host") + path;
     bool ok = false;
     try {
-        if (!strcmp(r.in->request_method, "GET") && origin == callback_url(auth) && r.in->query_string)
-            ok = member(complete_login("", origin + "?" + r.in->query_string), "status") == "connected";
+        if (!strcmp(r.in->request_method, "GET") && r.in->query_string &&
+            origin == callback_url(auth, r.in->server_port))
+            ok = member(complete_login("", origin + "?" + r.in->query_string, auth), "status") ==
+                 "connected";
     } catch (const exception &) {
     }
     S html = "<!doctype html><html lang=zh-CN><meta charset=utf-8>"
@@ -129,9 +144,8 @@ static int login_callback(mg_connection *conn) {
     r.reply(ok ? 200 : 400, "text/html; charset=utf-8", html.data(), html.size());
     return r.status;
 }
-static bool listen_callback(const S &auth) {
-    if (listeners[auth])
-        return true;
+static S listen_callback(const S &auth) {
+    auto &ctx = listeners[auth];
     bool agy = auth == "agy";
     const char *opts[] = {"listening_ports",
                           agy ? "127.0.0.1:51121" : "127.0.0.1:1455",
@@ -149,8 +163,18 @@ static bool listen_callback(const S &auth) {
     mg_callbacks callbacks{};
     callbacks.begin_request = login_callback;
     callbacks.log_message = [](const mg_connection *, const char *) { return 1; };
-    listeners[auth] = mg_start(&callbacks, (void *)(agy ? "agy" : "openai"), opts);
-    return listeners[auth] != nullptr;
+    if (!ctx)
+        ctx = mg_start(&callbacks, (void *)(agy ? "agy" : "openai"), opts);
+    // Desktop Google OAuth clients accept an ephemeral loopback port. Bind it
+    // before generating the grant, and use the exact URI through redemption.
+    if (!ctx && agy) {
+        opts[1] = "127.0.0.1:0";
+        ctx = mg_start(&callbacks, (void *)"agy", opts);
+    }
+    mg_server_port port{};
+    if (!ctx || mg_get_server_ports(ctx, 1, &port) != 1 || port.port <= 0)
+        return {};
+    return callback_url(auth, port.port);
 }
 static void oauth_tick(bool shutdown) {
     lock_guard listen_guard(listener_lock);
@@ -184,18 +208,34 @@ static void start_login(Request &r, const S &auth, const S &name) {
         return r.err(409, "请先配置获准访问 Antigravity 的 Google 桌面 OAuth 客户端。");
     S key = random_id();
     Flow f{auth, name, random_id(), random_id(), id};
-    auto url = authorization_url(auth, id, f.state, f.verifier);
+    S url, redirect;
+    // On reauthorization reuse only connection settings from the matching
+    // saved provider. A new grant cannot supply its own destination or proxy.
+    auto cfg = parsed(r.snap->runtime);
+    if (cfg.contains("providers"))
+        for (const auto &p : cfg["providers"])
+            if (member(p, "name") == name && member(p, "auth") == auth) {
+                f.network.http1 = p.contains("http1_only") && p.at("http1_only") == true;
+                f.network.proxy = member(p, "proxy_url");
+                f.network.bypass = member(p, "proxy_no_proxy");
+                if (f.network.bypass.empty())
+                    f.network.bypass = member(p, "no_proxy");
+                break;
+            }
     {
         lock_guard listen_guard(listener_lock);
         lock_guard guard(flows_lock);
         if (flows.size() >= 64)
             return r.err(429, "登录次数过多，请稍后重试。");
-        if (!listen_callback(auth))
+        redirect = listen_callback(auth);
+        if (redirect.empty())
             return r.err(409, auth == "agy" ? "本机回调端口 51121 不可用。" : "本机回调端口 1455 不可用。");
+        f.redirect = redirect;
+        url = authorization_url(auth, id, f.state, f.verifier, redirect);
         invalidate_locked(auth + ":" + name);
         flows.emplace(key, move(f));
     }
-    json_reply(r, {{"url", url}, {"callback", callback_url(auth)}, {"flow", key}, {"expires_in", 600}});
+    json_reply(r, {{"url", url}, {"callback", redirect}, {"flow", key}, {"expires_in", 600}});
 }
 
 static void admin_identity(Request &r, const S &path, string_view body) {

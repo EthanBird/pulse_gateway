@@ -73,7 +73,11 @@ static int pulse_next_request(struct mg_connection *conn) {
     if (conn->data_len != 0 || mg_get_user_connection_data(conn) != NULL)
         return 1;
     if (conn->handled_requests > 0) {
-        conn->client.pulse_until = pulse_millis() + (uint64_t)atoi(ctx->dd.config[KEEP_ALIVE_TIMEOUT]);
+        /* The admin UI polls every 3 s. Expiring its connection at that exact
+         * boundary races the next request, especially POSTs browsers cannot
+         * replay. Leave inference sockets on the original timeout. */
+        uint64_t idle = conn->client.pulse_console ? 15000u : (uint64_t)atoi(ctx->dd.config[KEEP_ALIVE_TIMEOUT]);
+        conn->client.pulse_until = pulse_millis() + idle;
         conn->client.pulse_reused = 1;
         if (pulse_rotate(conn) < 0) return 0;
     }
@@ -133,7 +137,8 @@ const char *pulse_borrow_body(struct mg_connection *conn, int64_t length) {
 
 /* Do not block a worker draining data after an early rejection (e.g. a
  * client waiting for 100 Continue). Already buffered bytes are disposable. */
-void pulse_finish_request(struct mg_connection *conn) {
+void pulse_finish_request(struct mg_connection *conn, int console) {
+    conn->client.pulse_console = console;
     if ((conn->is_chunked && conn->is_chunked != 4) ||
         (!conn->is_chunked && conn->consumed_content < conn->content_len &&
          conn->content_len > (int64_t)conn->data_len - conn->request_len))

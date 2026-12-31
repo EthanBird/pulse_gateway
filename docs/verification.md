@@ -1,5 +1,21 @@
 # Pulse 验证记录
 
+## 0.2.1 Windows 管理台与模型目录回归
+
+- `tests/http_regression.py` 在同一个 TCP 连接上查询 Agy 状态，空闲 3.25 秒后获取演示上游目录。管理台连接须保持可用，普通代理连接沿用 3 秒空闲超时。
+- `tests/oauth.py` 使用独立的本机模拟服务检查 Codex 目录版本、可见性、长模型列表、失败时保留缓存、敏感错误脱敏及 Agy 回调端口冲突。
+- `tests/desktop_login.py` 用浏览器操作嵌入式管理台，在模拟授权网页点确认，再经过真实回调监听器登录。保存 Codex 后重新获取模型，切换 Agy，配置应用并完成第二次登录。`tests/ui.py` 另测连接中断和 OpenCode Go 图标。没有使用真实服务商账号。
+
+在源码构建后执行以下命令。Windows 的测试程序名为 `build/pulse_identity_fixture.exe`。独立测试程序不进入发行包。
+
+```sh
+cmake --build build/native --config Release --target pulse_identity_fixture
+python3 tests/oauth.py --exe build/pulse_identity_fixture
+python3 tests/desktop_login.py build/pulse_identity_fixture
+python3 tests/ui.py
+python3 tests/http_regression.py
+```
+
 ## 0.2.0 上游管理与登录
 
 本地回归覆盖 58 个模板和 55 个 jcode 模型入口、上游凭据清除与脱敏、四种 HTTP 认证、模型发现、Anthropic 原生与流式转换、Codex 和 Agy 的授权流程及请求转换。浏览器测试使用模拟登录页。OAuth 测试编译独立程序，将固定服务的请求送到本机模拟服务器，验证 PKCE、无效及重复回调、手动完成、令牌轮换和注销。没有使用真实账号，未核验服务商的实时权限和计费。

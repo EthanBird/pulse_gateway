@@ -25,7 +25,7 @@ static int handle(mg_connection *c, void *) {
     for (auto &a : assets)
         if (path == a.path) {
             r.reply(200, a.type, (const char *)a.bytes, a.size);
-            pulse_finish_request(c);
+            pulse_finish_request(c, 1);
             return 200;
         }
     req = &r;
@@ -33,10 +33,11 @@ static int handle(mg_connection *c, void *) {
     S data;
     const char *resident = nullptr;
     auto n = r.in->content_length;
+    const bool admin = path.rfind("/admin/", 0) == 0;
     bool scoped = path.rfind("/p/", 0) == 0 || path.rfind("/providers/", 0) == 0;
     r.upload = scoped && n > 0 && path.find("/models") == S::npos;
     if (!r.upload) {
-        auto cap = path.rfind("/admin/", 0) == 0 ? size_t(1048576) : limit;
+        auto cap = admin ? size_t(1048576) : limit;
         if (n > 0 && size_t(n) > cap)
             r.err(413, "Payload too large");
         else if (n > 0)
@@ -73,7 +74,7 @@ static int handle(mg_connection *c, void *) {
         erase_secret(r.staged_key);
     if (r.chunked)
         r.write_bytes("0\r\n\r\n", 5);
-    pulse_finish_request(c);
+    pulse_finish_request(c, admin);
     --active;
     req = nullptr;
     return r.status;

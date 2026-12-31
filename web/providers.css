@@ -388,12 +388,13 @@ dialog.up-editing[open] {
 }
 #up-oauth .err:not(:empty) {
   margin-top: 10px;
+  overflow-wrap: anywhere;
 }
 #up-oauth .btn {
   font-size: 12px;
 }
 #up-oauth #up-client {
-  margin-bottom: 14px;
+  margin-top: 14px;
 }
 #up-login-actions:empty {
   display: none;
@@ -669,4 +670,13 @@ dialog.up-editing[open] {
   .title:has([data-act='edit']) {
     justify-content: space-between;
   }
+}
+
+#up-model-info[data-directory='cache'],
+#up-model-info[data-directory='empty'] {
+  color: var(--gold);
+}
+#up-model-info[data-directory='live'],
+#up-model-info[data-directory='login'] {
+  color: var(--mint);
 }
