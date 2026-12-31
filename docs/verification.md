@@ -55,6 +55,7 @@ cmake --build build/native --config Release --target adapter_tests pulse_identit
 | 入口 | 验证内容 |
 | --- | --- |
 | [adapter_tests](../tests/adapters.c) | C11 离线协议转换。用本地函数替代网络收发，检查 Codex、Agy 和 Anthropic 的历史消息、工具参数、图片、用量、长 SSE 聚合、错误脱敏和不完整事件流 |
+| [upgrade.py](../tests/upgrade.py) | 启动 v0.2.1 保存模拟上游密钥，再以同一用户启动 C11 版，检查目录发现、脱敏及凭据兼容。Windows 覆盖 DPAPI。使用 `python tests/upgrade.py --previous 旧程序路径`，无需真实账号 |
 | [stress.py](../tests/stress.py) | 两个 HTTP 工作线程接入 154 条 WebSocket，拆分帧与 12 MiB 双向背压，旧连接存活期间的配置编辑、密钥轮换与回滚。独立执行 `python tests/stress.py`，也可运行[跨平台压力测试](../.github/workflows/stress.yml) |
 | [integration.py](../tests/integration.py) | 本地 HTTP 和 WebSocket 模拟上游、鉴权、CIDR、会话、别名、模型合并、SSE 首段与折叠、429、统计、热重载与管理台写入 |
 | [http_regression.py](../tests/http_regression.py) | 通过原始 TCP 连接检查长连接调度、流水线、HEAD、分块、分片上传、截断与请求大小限制。还会在同一个管理连接上查询 Agy 状态，等待 3.25 秒后获取演示目录，同时检查普通代理连接的空闲超时 |
